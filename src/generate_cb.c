@@ -10,6 +10,17 @@
 
 static void start_generation(gpointer user_data);
 
+static gboolean is_it_unit (const char *part1, const char *part2)
+{
+	return g_strcmp0(part1, "it") == 0 || g_strcmp0(part2, "it") == 0;
+}
+
+static gboolean parse_progress (const char *text, int *step, int *steps, float *value, char unit1[10], char unit2[10])
+{
+	int n = sscanf(text, " %d/%d - %f%9[^/]/%9[!-~]", step, steps, value, unit1, unit2);
+	return n == 5 && is_it_unit(unit1, unit2);
+}
+
 static void get_adapters_strings(GtkWidget *adapter_box, char **pos_out, char **neg_out)
 {
 	GString *pos = g_string_new("");
@@ -342,11 +353,8 @@ static void show_progress(GObject* stream_obj, GAsyncResult* res, gpointer user_
 						int step, steps;
 						float time_or_speed;
 						char unit_part1[10], unit_part2[10];
-						
-						int matched_end = 0;
-						if (sscanf(last_pipe + 1, " %d/%d - %f%9[^/]/%9[!-~] - ETA %*d:%*d%n",
-						&step, &steps, &time_or_speed, unit_part1, unit_part2, &matched_end) == 5 && matched_end > 0
-						&& (g_strcmp0(unit_part1, "it") == 0 || g_strcmp0(unit_part2, "it") == 0)) {
+
+						if (parse_progress(last_pipe + 1, &step, &steps, &time_or_speed, unit_part1, unit_part2)) {
 							int percentage = (int)(((float)step / steps) * 100 + 0.5f);
 							char progress_label[96];
 							int written = 0;
