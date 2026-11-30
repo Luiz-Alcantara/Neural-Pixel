@@ -13,6 +13,8 @@ void get_png_files(GPtrArray *image_files);
 
 char *get_unique_filepath(char *path);
 
+GHashTable *load_ini_to_table(const char *path, GError **error);
+
 void set_current_image_index(const char *img_str, GString *img_index_string, GPtrArray *image_files, gint *current_image_index, int total_time);
 
 #endif

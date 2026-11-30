@@ -379,6 +379,49 @@ char *get_unique_filepath(char *path)
 	return new_path;
 }
 
+GHashTable *load_ini_to_table(const char *path, GError **error)
+{
+	gchar *contents = NULL;
+	if (!g_file_get_contents(path, &contents, NULL, error)) return NULL;
+
+	GHashTable *table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+
+	gchar **lines = g_strsplit(contents, "\n", -1);
+	g_free(contents);
+
+	gchar *section = NULL;
+
+	for (gchar **l = lines; *l != NULL; l++) {
+		gchar *line = g_strstrip(*l);
+
+		if (*line == '\0' || *line == '#' || *line == ';') continue;
+
+		if (*line == '[') {
+			gchar *end = strchr(line, ']');
+			if (end) {
+				g_free(section);
+				section = g_strstrip(g_strndup(line + 1, end - line - 1));
+			}
+			continue;
+		}
+
+		gchar *eq = strchr(line, '=');
+		if (!eq) continue;
+
+		*eq = '\0';
+		gchar *key   = g_strstrip(line);
+		gchar *value = g_strstrip(eq + 1);
+		if (*key == '\0') continue;
+
+		gchar *full_key = (section && *section) ? g_strdup_printf("%s.%s", section, key) : g_strdup(key);
+		g_hash_table_replace(table, full_key, g_strdup(value));
+	}
+
+	g_free(section);
+	g_strfreev(lines);
+	return table;
+}
+
 void set_current_image_index(const char *img_str, GString *img_index_string, GPtrArray *image_files, gint *current_image_index, int total_time)
 {
 	if (img_index_string == NULL || image_files == NULL || current_image_index == NULL) return;

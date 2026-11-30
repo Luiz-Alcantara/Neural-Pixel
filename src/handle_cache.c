@@ -11,43 +11,6 @@
 #include "str_utils.h"
 #include "widgets_cb.h"
 
-char* ini_file_get_value(const char *filename, const char *search_key)
-{
-	FILE *file = g_fopen(filename, "r");
-	if (file == NULL) {
-		g_printerr("Failed to open file '%s', using default value(s).\n", filename);
-		return NULL;
-	}
-
-	static char value[256];
-	char line[256];
-
-	while (fgets(line, sizeof(line), file)) {
-		if (line[0] == '#' || line[0] == ';' || line[0] == '\n')
-		continue;
-		
-		line[strcspn(line, "\n")] = '\0';
-		
-		char *equal_sign = strchr(line, '=');
-		if (!equal_sign)
-		continue;
-		
-		*equal_sign = '\0';
-		char *key = line;
-		char *val = equal_sign + 1;
-		
-		if (strcmp(key, search_key) == 0) {
-		strncpy(value, val, sizeof(value) - 1);
-		fclose(file);
-		return value;
-		}
-	}
-
-	g_printerr("[WARNING]: Could not find key '%s' in file '%s', using default value(s).\n", search_key, filename);
-	fclose(file);
-	return NULL;
-}
-
 void load_cache_fallback(gpointer user_data)
 {
 	AppStartData *data = user_data;
@@ -104,15 +67,21 @@ void load_cache_fallback(gpointer user_data)
 
 void load_cache(gpointer user_data)
 {
+	if (check_file_exists(CACHE_FILE_PATH, 1) != 1) {
+		g_printerr("Error loading '%s', using default value(s).\n", CACHE_FILE_PATH);
+		load_cache_fallback(user_data);
+		return;
+	}
 
-	char *cache_filename = ".cache/np_cache.ini";
+	GError *error = NULL;
+	GHashTable *config_table = load_ini_to_table(CACHE_FILE_PATH, &error);
 
-	if (check_file_exists(cache_filename, 1) == 1) {
+	if (config_table) {
 		AppStartData *data = user_data;
 		
 		get_png_files(data->preview_image_files);
 		
-		char *img_str = ini_file_get_value(cache_filename, "last_image_path");
+		char *img_str = g_hash_table_lookup(config_table, "last_image_path");
 		if (img_str && check_file_exists(img_str, 0) == 1) {
 			set_current_image_index(img_str + 2, data->preview_label_string, data->preview_image_files, &data->preview_image_index, -1);
 		} else {
@@ -120,105 +89,105 @@ void load_cache(gpointer user_data)
 			g_printerr("Error loading image: The file '%s' is missing, corrupted, or invalid.\n", img_str);
 		}
 		
-		char *checkpoint_str = ini_file_get_value(cache_filename, "checkpoint");
+		char *checkpoint_str = g_hash_table_lookup(config_table, "checkpoint");
 		if (checkpoint_str) {
 			g_string_assign(data->checkpoint_string, checkpoint_str);
 		} else {
 			g_string_assign(data->checkpoint_string, OPTIONAL_ITEMS);
 		}
 		
-		char *detector_str = ini_file_get_value(cache_filename, "detector");
+		char *detector_str = g_hash_table_lookup(config_table, "detector");
 		if (detector_str) {
 			g_string_assign(data->detector_string, detector_str);
 		} else {
 			g_string_assign(data->detector_string, OPTIONAL_ITEMS);
 		}
 		
-		char *vae_str = ini_file_get_value(cache_filename, "vae");
+		char *vae_str = g_hash_table_lookup(config_table, "vae");
 		if (vae_str) {
 			g_string_assign(data->vae_string, vae_str);
 		} else {
 			g_string_assign(data->vae_string, OPTIONAL_ITEMS);
 		}
 		
-		char *cnet_str = ini_file_get_value(cache_filename, "cnet");
+		char *cnet_str = g_hash_table_lookup(config_table, "cnet");
 		if (cnet_str) {
 			g_string_assign(data->cnet_string, cnet_str);
 		} else {
 			g_string_assign(data->cnet_string, OPTIONAL_ITEMS);
 		}
 		
-		char *upscaler_str = ini_file_get_value(cache_filename, "upscaler");
+		char *upscaler_str = g_hash_table_lookup(config_table, "upscaler");
 		if (upscaler_str) {
 			g_string_assign(data->upscaler_string, upscaler_str);
 		} else {
 			g_string_assign(data->upscaler_string, OPTIONAL_ITEMS);
 		}
 		
-		char *clip_l_str = ini_file_get_value(cache_filename, "clip_l");
+		char *clip_l_str = g_hash_table_lookup(config_table, "clip_l");
 		if (clip_l_str) {
 			g_string_assign(data->clip_l_string, clip_l_str);
 		} else {
 			g_string_assign(data->clip_l_string, OPTIONAL_ITEMS);
 		}
 		
-		char *clip_g_str = ini_file_get_value(cache_filename, "clip_g");
+		char *clip_g_str = g_hash_table_lookup(config_table, "clip_g");
 		if (clip_g_str) {
 			g_string_assign(data->clip_g_string, clip_g_str);
 		} else {
 			g_string_assign(data->clip_g_string, OPTIONAL_ITEMS);
 		}
 		
-		char *text_enc_str = ini_file_get_value(cache_filename, "text_enc");
+		char *text_enc_str = g_hash_table_lookup(config_table, "text_enc");
 		if (text_enc_str) {
 			g_string_assign(data->text_enc_string, text_enc_str);
 		} else {
 			g_string_assign(data->text_enc_string, OPTIONAL_ITEMS);
 		}
 		
-		char *llm_vision_str = ini_file_get_value(cache_filename, "llm_vision");
+		char *llm_vision_str = g_hash_table_lookup(config_table, "llm_vision");
 		if (llm_vision_str) {
 			g_string_assign(data->llm_vision_string, llm_vision_str);
 		} else {
 			g_string_assign(data->llm_vision_string, OPTIONAL_ITEMS);
 		}
 		
-		char *tokenizer_str = ini_file_get_value(cache_filename, "tokenizer");
+		char *tokenizer_str = g_hash_table_lookup(config_table, "tokenizer");
 		if (tokenizer_str) {
 			g_string_assign(data->tokenizer_string, tokenizer_str);
 		} else {
 			g_string_assign(data->tokenizer_string, OPTIONAL_ITEMS);
 		}
 
-		char *sampler_index_str = ini_file_get_value(cache_filename, "sampler_index");
+		char *sampler_index_str = g_hash_table_lookup(config_table, "sampler_index");
 		if (sampler_index_str) {
 			sscanf(sampler_index_str, "%d", &data->sampler_index);
 		} else {
 			data->sampler_index = DEFAULT_SAMPLER;
 		}
 		
-		char *scheduler_index_str = ini_file_get_value(cache_filename, "scheduler_index");
+		char *scheduler_index_str = g_hash_table_lookup(config_table, "scheduler_index");
 		if (scheduler_index_str) {
 			sscanf(scheduler_index_str, "%d", &data->scheduler_index);
 		} else {
 			data->scheduler_index = DEFAULT_SCHEDULER;
 		}
 		
-		char *img_width_index_str = ini_file_get_value(cache_filename, "img_width_index");
+		char *img_width_index_str = g_hash_table_lookup(config_table, "img_width_index");
 		if (img_width_index_str) {
 			sscanf(img_width_index_str, "%d", &data->w_index);
 		} else {
 			data->w_index = DEFAULT_SIZE;
 		}
 		
-		char *img_height_index_str = ini_file_get_value(cache_filename, "img_height_index");
+		char *img_height_index_str = g_hash_table_lookup(config_table, "img_height_index");
 		if (img_height_index_str) {
 			sscanf(img_height_index_str, "%d", &data->h_index);
 		} else {
 			data->h_index = DEFAULT_SIZE;
 		}
 		
-		char *n_steps_str = ini_file_get_value(cache_filename, "n_steps");
+		char *n_steps_str = g_hash_table_lookup(config_table, "n_steps");
 		if (n_steps_str) {
 			char *endptr;
 			data->steps_value = g_ascii_strtod(n_steps_str, &endptr);
@@ -226,7 +195,7 @@ void load_cache(gpointer user_data)
 			data->steps_value = DEFAULT_N_STEPS;
 		}
 		
-		char *batch_count_str = ini_file_get_value(cache_filename, "batch_count");
+		char *batch_count_str = g_hash_table_lookup(config_table, "batch_count");
 		if (batch_count_str) {
 			char *endptr;
 			data->batch_count_value = g_ascii_strtod(batch_count_str, &endptr);
@@ -234,14 +203,14 @@ void load_cache(gpointer user_data)
 			data->batch_count_value = DEFAULT_BATCH_COUNT;
 		}
 
-		char *kontext_bool_str = ini_file_get_value(cache_filename, "kontext_bool");
+		char *kontext_bool_str = g_hash_table_lookup(config_table, "kontext_bool");
 		if (kontext_bool_str) {
 			sscanf(kontext_bool_str, "%d", &data->kontext_bool);
 		} else {
 			data->kontext_bool = DISABLED_OPT;
 		}
 		
-		char *detector_bool_str = ini_file_get_value(cache_filename, "detector_bool");
+		char *detector_bool_str = g_hash_table_lookup(config_table, "detector_bool");
 		if (detector_bool_str) {
 			//Keep it disabled at startup for now.
 			data->detector_bool = DISABLED_OPT;
@@ -249,7 +218,7 @@ void load_cache(gpointer user_data)
 			data->detector_bool = DISABLED_OPT;
 		}
 		
-		char *inpaint_bool_str = ini_file_get_value(cache_filename, "inpaint_bool");
+		char *inpaint_bool_str = g_hash_table_lookup(config_table, "inpaint_bool");
 		if (inpaint_bool_str) {
 			//Keep it disabled at startup for now.
 			data->inpaint_bool = DISABLED_OPT;
@@ -257,28 +226,28 @@ void load_cache(gpointer user_data)
 			data->inpaint_bool = DISABLED_OPT;
 		}
 
-		char *sd_based_bool_str = ini_file_get_value(cache_filename, "sd_based_bool");
+		char *sd_based_bool_str = g_hash_table_lookup(config_table, "sd_based_bool");
 		if (sd_based_bool_str) {
 			sscanf(sd_based_bool_str, "%d", &data->sd_based_bool);
 		} else {
 			data->sd_based_bool = ENABLED_OPT;
 		}
 		
-		char *llm_bool_str = ini_file_get_value(cache_filename, "llm_bool");
+		char *llm_bool_str = g_hash_table_lookup(config_table, "llm_bool");
 		if (llm_bool_str) {
 			sscanf(llm_bool_str, "%d", &data->llm_bool);
 		} else {
 			data->llm_bool = DISABLED_OPT;
 		}
 		
-		char *hires_upscaler_index_str = ini_file_get_value(cache_filename, "hires_upscaler_index");
+		char *hires_upscaler_index_str = g_hash_table_lookup(config_table, "hires_upscaler_index");
 		if (hires_upscaler_index_str) {
 			sscanf(hires_upscaler_index_str, "%d", &data->hires_upscaler_index);
 		} else {
 			data->hires_upscaler_index = DISABLED_OPT;
 		}
 		
-		char *detector_confidence_value_str = ini_file_get_value(cache_filename, "detector_confidence_value");
+		char *detector_confidence_value_str = g_hash_table_lookup(config_table, "detector_confidence_value");
 		if (detector_confidence_value_str) {
 			char *endptr;
 			data->detector_confidence_value = g_ascii_strtod(detector_confidence_value_str, &endptr);
@@ -286,7 +255,7 @@ void load_cache(gpointer user_data)
 			data->detector_confidence_value = DEFAULT_DETECTOR_CONFIDENCE;
 		}
 
-		char *detector_denoise_value_str = ini_file_get_value(cache_filename, "detector_denoise_value");
+		char *detector_denoise_value_str = g_hash_table_lookup(config_table, "detector_denoise_value");
 		if (detector_denoise_value_str) {
 			char *endptr;
 			data->detector_denoise_value = g_ascii_strtod(detector_denoise_value_str, &endptr);
@@ -294,7 +263,7 @@ void load_cache(gpointer user_data)
 			data->detector_denoise_value = DEFAULT_DETECTOR_DENOISE;
 		}
 
-		char *detector_inpaint_padding_value_str = ini_file_get_value(cache_filename, "detector_inpaint_padding_value");
+		char *detector_inpaint_padding_value_str = g_hash_table_lookup(config_table, "detector_inpaint_padding_value");
 		if (detector_inpaint_padding_value_str) {
 			char *endptr;
 			data->detector_inpaint_padding_value = g_ascii_strtod(detector_inpaint_padding_value_str, &endptr);
@@ -302,7 +271,7 @@ void load_cache(gpointer user_data)
 			data->detector_inpaint_padding_value = DEFAULT_DETECTOR_INPAINT_PADDING;
 		}
 
-		char *detector_inpaint_size_value_str = ini_file_get_value(cache_filename, "detector_inpaint_size_value");
+		char *detector_inpaint_size_value_str = g_hash_table_lookup(config_table, "detector_inpaint_size_value");
 		if (detector_inpaint_size_value_str) {
 			char *endptr;
 			data->detector_inpaint_size_value = g_ascii_strtod(detector_inpaint_size_value_str, &endptr);
@@ -310,7 +279,7 @@ void load_cache(gpointer user_data)
 			data->detector_inpaint_size_value = DEFAULT_DETECTOR_INPAINT_SIZE;
 		}
 		
-		char *detector_input_size_value_str = ini_file_get_value(cache_filename, "detector_input_size_value");
+		char *detector_input_size_value_str = g_hash_table_lookup(config_table, "detector_input_size_value");
 		if (detector_input_size_value_str) {
 			char *endptr;
 			data->detector_input_size_value = g_ascii_strtod(detector_input_size_value_str, &endptr);
@@ -318,7 +287,7 @@ void load_cache(gpointer user_data)
 			data->detector_input_size_value = DEFAULT_DETECTOR_INPUT_SIZE;
 		}
 		
-		char *detector_mask_blur_value_str = ini_file_get_value(cache_filename, "detector_mask_blur_value");
+		char *detector_mask_blur_value_str = g_hash_table_lookup(config_table, "detector_mask_blur_value");
 		if (detector_mask_blur_value_str) {
 			char *endptr;
 			data->detector_mask_blur_value = g_ascii_strtod(detector_mask_blur_value_str, &endptr);
@@ -326,7 +295,7 @@ void load_cache(gpointer user_data)
 			data->detector_mask_blur_value = DEFAULT_DETECTOR_MASK_BLUR;
 		}
 		
-		char *hires_scale_value_str = ini_file_get_value(cache_filename, "hires_scale_value");
+		char *hires_scale_value_str = g_hash_table_lookup(config_table, "hires_scale_value");
 		if (hires_scale_value_str) {
 			char *endptr;
 			data->hires_scale_value = g_ascii_strtod(hires_scale_value_str, &endptr);
@@ -334,7 +303,7 @@ void load_cache(gpointer user_data)
 			data->hires_scale_value = DEFAULT_HIRES_SCALE;
 		}
 		
-		char *hires_steps_value_str = ini_file_get_value(cache_filename, "hires_steps_value");
+		char *hires_steps_value_str = g_hash_table_lookup(config_table, "hires_steps_value");
 		if (hires_steps_value_str) {
 			char *endptr;
 			data->hires_steps_value = g_ascii_strtod(hires_steps_value_str, &endptr);
@@ -342,7 +311,7 @@ void load_cache(gpointer user_data)
 			data->hires_steps_value = DEFAULT_HIRES_STEPS;
 		}
 		
-		char *hires_denoise_value_str = ini_file_get_value(cache_filename, "hires_denoise_value");
+		char *hires_denoise_value_str = g_hash_table_lookup(config_table, "hires_denoise_value");
 		if (hires_denoise_value_str) {
 			char *endptr;
 			data->hires_denoise_value = g_ascii_strtod(hires_denoise_value_str, &endptr);
@@ -350,154 +319,154 @@ void load_cache(gpointer user_data)
 			data->hires_denoise_value = DEFAULT_HIRES_DENOISE_STR;
 		}
 		
-		char *flash_attn_value_str = ini_file_get_value(cache_filename, "flash_attn_value");
+		char *flash_attn_value_str = g_hash_table_lookup(config_table, "flash_attn_value");
 		if (flash_attn_value_str) {
 			sscanf(flash_attn_value_str, "%d", &data->flash_attn_value);
 		} else {
 			data->flash_attn_value = DISABLED_OPT;
 		}
 		
-		char *vae_tiling_index_str = ini_file_get_value(cache_filename, "vae_tiling_index");
+		char *vae_tiling_index_str = g_hash_table_lookup(config_table, "vae_tiling_index");
 		if (vae_tiling_index_str) {
 			sscanf(vae_tiling_index_str, "%d", &data->vae_tiling_index);
 		} else {
 			data->vae_tiling_index = DEFAULT_MODELS;
 		}
 		
-		char *mmap_bool_str = ini_file_get_value(cache_filename, "mmap_bool");
+		char *mmap_bool_str = g_hash_table_lookup(config_table, "mmap_bool");
 		if (mmap_bool_str) {
 			sscanf(mmap_bool_str, "%d", &data->mmap_bool);
 		} else {
 			data->mmap_bool = DISABLED_OPT;
 		}
 		
-		char *taesd_bool_str = ini_file_get_value(cache_filename, "taesd_bool");
+		char *taesd_bool_str = g_hash_table_lookup(config_table, "taesd_bool");
 		if (taesd_bool_str) {
 			sscanf(taesd_bool_str, "%d", &data->taesd_bool);
 		} else {
 			data->taesd_bool = DISABLED_OPT;
 		}
 		
-		char *update_cache_bool_str = ini_file_get_value(cache_filename, "update_cache_bool");
+		char *update_cache_bool_str = g_hash_table_lookup(config_table, "update_cache_bool");
 		if (update_cache_bool_str) {
 			sscanf(update_cache_bool_str, "%d", &data->update_cache_bool);
 		} else {
 			data->update_cache_bool = ENABLED_OPT;
 		}
 		
-		char *verbose_bool_str = ini_file_get_value(cache_filename, "verbose_bool");
+		char *verbose_bool_str = g_hash_table_lookup(config_table, "verbose_bool");
 		if (verbose_bool_str) {
 			sscanf(verbose_bool_str, "%d", &data->verbose_bool);
 		} else {
 			data->verbose_bool = DISABLED_OPT;
 		}
 
-		char *chroma_dit_mask_bool_str = ini_file_get_value(cache_filename, "chroma_dit_mask_bool");
+		char *chroma_dit_mask_bool_str = g_hash_table_lookup(config_table, "chroma_dit_mask_bool");
 		if (chroma_dit_mask_bool_str) {
 			sscanf(chroma_dit_mask_bool_str, "%d", &data->chroma_dit_mask_bool);
 		} else {
 			data->chroma_dit_mask_bool = ENABLED_OPT;
 		}
 
-		char *qwen_zero_cond_t_bool_str = ini_file_get_value(cache_filename, "qwen_zero_cond_t_bool");
+		char *qwen_zero_cond_t_bool_str = g_hash_table_lookup(config_table, "qwen_zero_cond_t_bool");
 		if (qwen_zero_cond_t_bool_str) {
 			sscanf(qwen_zero_cond_t_bool_str, "%d", &data->qwen_zero_cond_t_bool);
 		} else {
 			data->qwen_zero_cond_t_bool = DISABLED_OPT;
 		}
 		
-		char *model_runtime_backend_index_str = ini_file_get_value(cache_filename, "model_runtime_backend_index");
+		char *model_runtime_backend_index_str = g_hash_table_lookup(config_table, "model_runtime_backend_index");
 		if (model_runtime_backend_index_str) {
 			sscanf(model_runtime_backend_index_str, "%d", &data->model_runtime_backend_index);
 		} else {
 			data->model_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *model_param_backend_index_str = ini_file_get_value(cache_filename, "model_param_backend_index");
+		char *model_param_backend_index_str = g_hash_table_lookup(config_table, "model_param_backend_index");
 		if (model_param_backend_index_str) {
 			sscanf(model_param_backend_index_str, "%d", &data->model_param_backend_index);
 		} else {
 			data->model_param_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *te_runtime_backend_index_str = ini_file_get_value(cache_filename, "te_runtime_backend_index");
+		char *te_runtime_backend_index_str = g_hash_table_lookup(config_table, "te_runtime_backend_index");
 		if (te_runtime_backend_index_str) {
 			sscanf(te_runtime_backend_index_str, "%d", &data->te_runtime_backend_index);
 		} else {
 			data->te_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *te_param_backend_index_str = ini_file_get_value(cache_filename, "te_param_backend_index");
+		char *te_param_backend_index_str = g_hash_table_lookup(config_table, "te_param_backend_index");
 		if (te_param_backend_index_str) {
 			sscanf(te_param_backend_index_str, "%d", &data->te_param_backend_index);
 		} else {
 			data->te_param_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *vae_runtime_backend_index_str = ini_file_get_value(cache_filename, "vae_runtime_backend_index");
+		char *vae_runtime_backend_index_str = g_hash_table_lookup(config_table, "vae_runtime_backend_index");
 		if (vae_runtime_backend_index_str) {
 			sscanf(vae_runtime_backend_index_str, "%d", &data->vae_runtime_backend_index);
 		} else {
 			data->vae_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *vae_param_backend_index_str = ini_file_get_value(cache_filename, "vae_param_backend_index");
+		char *vae_param_backend_index_str = g_hash_table_lookup(config_table, "vae_param_backend_index");
 		if (vae_param_backend_index_str) {
 			sscanf(vae_param_backend_index_str, "%d", &data->vae_param_backend_index);
 		} else {
 			data->vae_param_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *cnet_runtime_backend_index_str = ini_file_get_value(cache_filename, "cnet_runtime_backend_index");
+		char *cnet_runtime_backend_index_str = g_hash_table_lookup(config_table, "cnet_runtime_backend_index");
 		if (cnet_runtime_backend_index_str) {
 			sscanf(cnet_runtime_backend_index_str, "%d", &data->cnet_runtime_backend_index);
 		} else {
 			data->cnet_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *cnet_param_backend_index_str = ini_file_get_value(cache_filename, "cnet_param_backend_index");
+		char *cnet_param_backend_index_str = g_hash_table_lookup(config_table, "cnet_param_backend_index");
 		if (cnet_param_backend_index_str) {
 			sscanf(cnet_param_backend_index_str, "%d", &data->cnet_param_backend_index);
 		} else {
 			data->cnet_param_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *upscaler_runtime_backend_index_str = ini_file_get_value(cache_filename, "upscaler_runtime_backend_index");
+		char *upscaler_runtime_backend_index_str = g_hash_table_lookup(config_table, "upscaler_runtime_backend_index");
 		if (upscaler_runtime_backend_index_str) {
 			sscanf(upscaler_runtime_backend_index_str, "%d", &data->upscaler_runtime_backend_index);
 		} else {
 			data->upscaler_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *upscaler_param_backend_index_str = ini_file_get_value(cache_filename, "upscaler_param_backend_index");
+		char *upscaler_param_backend_index_str = g_hash_table_lookup(config_table, "upscaler_param_backend_index");
 		if (upscaler_param_backend_index_str) {
 			sscanf(upscaler_param_backend_index_str, "%d", &data->upscaler_param_backend_index);
 		} else {
 			data->upscaler_param_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *detector_runtime_backend_index_str = ini_file_get_value(cache_filename, "detector_runtime_backend_index");
+		char *detector_runtime_backend_index_str = g_hash_table_lookup(config_table, "detector_runtime_backend_index");
 		if (detector_runtime_backend_index_str) {
 			sscanf(detector_runtime_backend_index_str, "%d", &data->detector_runtime_backend_index);
 		} else {
 			data->detector_runtime_backend_index = DEFAULT_BACKEND;
 		}
 		
-		char *detector_param_backend_index_str = ini_file_get_value(cache_filename, "detector_param_backend_index");
+		char *detector_param_backend_index_str = g_hash_table_lookup(config_table, "detector_param_backend_index");
 		if (detector_param_backend_index_str) {
 			sscanf(detector_param_backend_index_str, "%d", &data->detector_param_backend_index);
 		} else {
 			data->detector_param_backend_index = DEFAULT_BACKEND;
 		}
 
-		char *seed_str = ini_file_get_value(cache_filename, "seed");
+		char *seed_str = g_hash_table_lookup(config_table, "seed");
 		if (seed_str) {
 			sscanf(seed_str, "%lld", &data->seed_value);
 		} else {
 			data->seed_value = DEFAULT_SEED;
 		}
 		
-		char *cfg_scale_str = ini_file_get_value(cache_filename, "cfg_scale");
+		char *cfg_scale_str = g_hash_table_lookup(config_table, "cfg_scale");
 		if (cfg_scale_str) {
 			char *endptr;
 			data->cfg_value = g_ascii_strtod(cfg_scale_str, &endptr);
@@ -505,7 +474,7 @@ void load_cache(gpointer user_data)
 			data->cfg_value = DEFAULT_CFG;
 		}
 		
-		char *cnet_strength_str = ini_file_get_value(cache_filename, "cnet_strength");
+		char *cnet_strength_str = g_hash_table_lookup(config_table, "cnet_strength");
 		if (cnet_strength_str) {
 			char *endptr;
 			data->cnet_value = g_ascii_strtod(cnet_strength_str, &endptr);
@@ -513,7 +482,7 @@ void load_cache(gpointer user_data)
 			data->cnet_value = DEFAULT_CNET_STRENGTH;
 		}
 		
-		char *denoise_strength_str = ini_file_get_value(cache_filename, "denoise_strength");
+		char *denoise_strength_str = g_hash_table_lookup(config_table, "denoise_strength");
 		if (denoise_strength_str) {
 			char *endptr;
 			data->denoise_value = g_ascii_strtod(denoise_strength_str, &endptr);
@@ -521,7 +490,7 @@ void load_cache(gpointer user_data)
 			data->denoise_value = DEFAULT_DENOISE;
 		}
 
-		char *flow_shift_str = ini_file_get_value(cache_filename, "flow_shift");
+		char *flow_shift_str = g_hash_table_lookup(config_table, "flow_shift");
 		if (flow_shift_str) {
 			char *endptr;
 			data->flow_shift_value = g_ascii_strtod(flow_shift_str, &endptr);
@@ -529,7 +498,7 @@ void load_cache(gpointer user_data)
 			data->flow_shift_value = DEFAULT_FLOW_SHIFT;
 		}
 		
-		char *clip_skip_str = ini_file_get_value(cache_filename, "clip_skip");
+		char *clip_skip_str = g_hash_table_lookup(config_table, "clip_skip");
 		if (clip_skip_str) {
 			char *endptr;
 			data->clip_skip_value = g_ascii_strtod(clip_skip_str, &endptr);
@@ -537,17 +506,25 @@ void load_cache(gpointer user_data)
 			data->clip_skip_value = DEFAULT_CLIP_SKIP;
 		}
 		
-		char *repeat_upscale_str = ini_file_get_value(cache_filename, "repeat_upscale");
+		char *repeat_upscale_str = g_hash_table_lookup(config_table, "repeat_upscale");
 		if (repeat_upscale_str) {
 			char *endptr;
 			data->up_repeat_value = g_ascii_strtod(repeat_upscale_str, &endptr);
 		} else {
 			data->up_repeat_value = DEFAULT_RP_UPSCALE;
 		}
+
 	} else {
-		g_printerr("Error loading '.cache/np_cache.ini', using default value(s).\n");
+		if (error) {
+			g_printerr("Failed to load '%s': %s.\n", CACHE_FILE_PATH, error->message);
+			g_error_free(error);
+		} else {
+			g_printerr("Error loading '%s', using default value(s).\n", CACHE_FILE_PATH);
+		}
 		load_cache_fallback(user_data);
 	}
+
+	if (config_table) g_hash_table_destroy(config_table);
 }
 
 void load_prompt_text(GtkTextBuffer *text_buffer, GtkWidget *box_model_adapters_cards, GtkWidget *lora_dd, GtkWidget *embedding_dd, const char *prompt_file_path, const char *default_prompt, int negative)

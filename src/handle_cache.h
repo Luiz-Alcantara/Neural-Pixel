@@ -3,8 +3,6 @@
 
 #include "structs.h"
 
-char* ini_file_get_value(const char *filename, const char *search_key);
-
 void load_cache_fallback(gpointer user_data);
 
 void load_cache(gpointer user_data);

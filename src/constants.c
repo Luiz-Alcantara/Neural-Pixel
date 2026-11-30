@@ -63,6 +63,7 @@ const char* NEGATIVE_PROMPT = "(worst quality, blurry, out of focus, hazy, low q
 const char* DETECTOR_POSITIVE_PROMPT = "";
 const char* DETECTOR_NEGATIVE_PROMPT = "";
 const char* OPTIONAL_ITEMS = "None";
+const char* CACHE_FILE_PATH = ".cache/np_cache.ini";
 const char* DEFAULT_IMG_PATH = "./resources/example.png";
 const char* EMPTY_IMG_PATH = "./resources/empty.png";
 const char* LOADING_IMG_PATH = "./resources/loading.png";

@@ -73,6 +73,7 @@ extern const char* NEGATIVE_PROMPT;
 extern const char* DETECTOR_POSITIVE_PROMPT;
 extern const char* DETECTOR_NEGATIVE_PROMPT;
 extern const char* OPTIONAL_ITEMS;
+extern const char* CACHE_FILE_PATH;
 extern const char* DEFAULT_IMG_PATH;
 extern const char* EMPTY_IMG_PATH;
 extern const char* LOADING_IMG_PATH;
