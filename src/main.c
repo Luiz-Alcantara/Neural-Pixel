@@ -1115,7 +1115,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_entry_set_icon_tooltip_text(GTK_ENTRY(seed_entry), GTK_ENTRY_ICON_SECONDARY, "Sets to -1 = random seed");
 	g_signal_connect(seed_entry, "icon-release", G_CALLBACK(random_seed_btn_toggle), NULL);
 	char seed_str[LONGLONG_STR_SIZE];
-	snprintf(seed_str, sizeof(seed_str), "%lld", app_data->seed_value);
+	g_snprintf(seed_str, sizeof seed_str, "%" G_GINT64_FORMAT, app_data->seed_value);
 	gtk_editable_set_text(GTK_EDITABLE(seed_entry), seed_str);
 	g_signal_connect(gtk_editable_get_delegate(GTK_EDITABLE(seed_entry)), "insert-text", G_CALLBACK(seed_entry_int_filter), NULL);
 	gtk_box_append (GTK_BOX (box_params_row5), seed_entry);

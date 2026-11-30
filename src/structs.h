@@ -54,7 +54,7 @@ typedef struct {
 	int detector_param_backend_index;
 	int total_time;
 	gint preview_image_index;
-	long long int seed_value;
+	gint64 seed_value;
 	double cfg_value;
 	double cnet_value;
 	double flow_shift_value;
@@ -255,7 +255,7 @@ typedef struct {
 	int vae_tiling_index;
 	int width_index;
 	int *sdpid;
-	long long int seed_value;
+	gint64 seed_value;
 } GenerationSnapshotData;
 
 typedef struct {

@@ -270,51 +270,38 @@ char *extract_adapters_from_prompt(GtkBox *box_model_adapters_cards, GtkWidget *
 	return g_string_free(out, FALSE);
 }
 
-char* generate_sd_seed()
+gint64 generate_sd_seed()
 {
-	long long int seed;
+	gint64 seed;
 
 	#ifdef _WIN32
 		LARGE_INTEGER counter;
-		if (QueryPerformanceCounter(&counter)) {
-			seed = (long long int)counter.QuadPart;
+		if (QueryPerformanceCounter (&counter)) {
+			seed = (gint64) counter.QuadPart;
 		} else {
-			seed = (long long int)time(NULL);
-			seed ^= (long long int)GetCurrentThreadId() << 16;
+			seed = (gint64) time (NULL);
+			seed ^= (gint64) GetCurrentThreadId () << 16;
 		}
-		seed ^= (long long int)GetCurrentProcessId() << 32;
+		seed ^= (gint64) GetCurrentProcessId () << 32;
 	#else
 		struct timespec ts;
-		if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
-			seed = (long long int)ts.tv_sec * 1000000000LL;
-			seed += (long long int)ts.tv_nsec;
+		if (clock_gettime (CLOCK_MONOTONIC, &ts) == 0) {
+			seed  = (gint64) ts.tv_sec * G_GINT64_CONSTANT (1000000000);
+			seed += (gint64) ts.tv_nsec;
 		} else {
-			seed = (long long int)time(NULL);
+			seed = (gint64) time (NULL);
 		}
-		seed ^= (long long int)getpid() << 32;
+		seed ^= (gint64) getpid () << 32;
 	#endif
 
-	seed ^= seed >> 33;
-	seed *= 0xFF51AFD7ED558CCD;
-	seed ^= seed >> 33;
-	seed *= 0xC4CEB9FE1A85EC53;
-	seed ^= seed >> 33;
+	guint64 x = (guint64) seed;
+	x ^= x >> 33;
+	x *= G_GUINT64_CONSTANT (0xFF51AFD7ED558CCD);
+	x ^= x >> 33;
+	x *= G_GUINT64_CONSTANT (0xC4CEB9FE1A85EC53);
+	x ^= x >> 33;
 
-	seed &= 0x7FFFFFFFFFFFFFFF;
-
-	char *seed_str = malloc(LONGLONG_STR_SIZE);
-	if (!seed_str) {
-		return NULL;
-	}
-
-	int chars_written = snprintf(seed_str, LONGLONG_STR_SIZE, "%lld", seed);
-
-	if (chars_written < 0 || chars_written >= LONGLONG_STR_SIZE) {
-		free(seed_str);
-		return NULL;
-	}
-
-	return seed_str;
+	return (gint64) (x & G_GUINT64_CONSTANT (0x7FFFFFFFFFFFFFFF));
 }
 
 char *get_time_str()
@@ -402,6 +389,11 @@ gboolean seed_entry_get_value(GtkEditable *editable, gint64 *out_value)
 	if (!g_ascii_string_to_signed (text, 10, -1, G_MAXINT64, out_value, NULL)) {
 		*out_value = -1;
 		return FALSE;
+	}
+
+	if (*out_value == -1) {
+		gint64 r_seed = generate_sd_seed();
+		if (r_seed) *out_value = r_seed;
 	}
 
 	return TRUE;

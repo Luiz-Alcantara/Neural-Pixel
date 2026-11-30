@@ -441,36 +441,36 @@ static void replace_output_metadata(char *result_img_path, GenerationSnapshotDat
 	char *pp = g_strdup_printf("%s%s", data->positive_prompt, pos_adapters);
 	char *np = g_strdup_printf("%s%s", neg_prompt, neg_adapters);
 
-	png_metadata_add(md, "Pos-Prompt",	pp);
-	png_metadata_add(md, "Neg-Prompt",	np);
-	png_metadata_add(md, "Checkpoint",	g_strdup(data->checkpoint_filename));
-	png_metadata_add(md, "Clip-l",		g_strdup(data->clip_l_filename));
-	png_metadata_add(md, "Clip-g",		g_strdup(data->clip_g_filename));
-	png_metadata_add(md, "CNet",		g_strdup(data->cnet_filename));
-	png_metadata_add(md, "LLM-Vision",	g_strdup(data->llm_vision_filename));
-	png_metadata_add(md, "Text-Enc",	g_strdup(data->text_enc_filename));
-	png_metadata_add(md, "Tokenizer",	g_strdup(data->tokenizer_filename));
-	png_metadata_add(md, "Upscaler",	g_strdup(data->upscaler_filename));
-	png_metadata_add(md, "VAE",		g_strdup(data->vae_filename));
+	png_metadata_add(md, "NP-Pos-Prompt",	pp);
+	png_metadata_add(md, "NP-Neg-Prompt",	np);
+	png_metadata_add(md, "NP-Checkpoint",	g_strdup(data->checkpoint_filename));
+	png_metadata_add(md, "NP-Clip-l",		g_strdup(data->clip_l_filename));
+	png_metadata_add(md, "NP-Clip-g",		g_strdup(data->clip_g_filename));
+	png_metadata_add(md, "NP-CNet",		g_strdup(data->cnet_filename));
+	png_metadata_add(md, "NP-LLM-Vision",	g_strdup(data->llm_vision_filename));
+	png_metadata_add(md, "NP-Text-Enc",	g_strdup(data->text_enc_filename));
+	png_metadata_add(md, "NP-Tokenizer",	g_strdup(data->tokenizer_filename));
+	png_metadata_add(md, "NP-Upscaler",	g_strdup(data->upscaler_filename));
+	png_metadata_add(md, "NP-VAE",		g_strdup(data->vae_filename));
 
-	png_metadata_add(md, "CFG-Scale",	ascii_format_double("%.1f", data->cfg_scale_value));
-	png_metadata_add(md, "CNet-Str",	ascii_format_double("%.2f", data->cnet_strength_value));
-	png_metadata_add(md, "Denoise-Str",	ascii_format_double("%.2f", data->denoise_strength_value));
-	png_metadata_add(md, "Flow-Shift",	ascii_format_double("%.1f", data->flow_shift_value));
-	png_metadata_add(md, "Hires-Denoise",	ascii_format_double("%.2f", data->hires_denoise_value));
-	png_metadata_add(md, "Hires-Scale",	ascii_format_double("%.2f", data->hires_scale_value));
+	png_metadata_add(md, "NP-CFG-Scale",	ascii_format_double("%.1f", data->cfg_scale_value));
+	png_metadata_add(md, "NP-CNet-Str",	ascii_format_double("%.2f", data->cnet_strength_value));
+	png_metadata_add(md, "NP-Denoise-Str",	ascii_format_double("%.2f", data->denoise_strength_value));
+	png_metadata_add(md, "NP-Flow-Shift",	ascii_format_double("%.1f", data->flow_shift_value));
+	png_metadata_add(md, "NP-Hires-Denoise",	ascii_format_double("%.2f", data->hires_denoise_value));
+	png_metadata_add(md, "NP-Hires-Scale",	ascii_format_double("%.2f", data->hires_scale_value));
 
-	png_metadata_add(md, "Model-Family",	g_strdup(LIST_MODEL_FAMILIES[data->checkpoint_family_index]));
-	png_metadata_add(md, "Batch-Count",	g_strdup_printf("%d", data->batch_count_value));
-	png_metadata_add(md, "Clip-Skip",	g_strdup_printf("%d", data->clip_skip_value));
-	png_metadata_add(md, "Height",		g_strdup(LIST_RESOLUTIONS_STR[data->height_index]));
-	png_metadata_add(md, "Hires-Steps",	g_strdup_printf("%d", data->hires_steps_value));
-	png_metadata_add(md, "Hires-Upscaler",	g_strdup(LIST_HIRES_UPSCALERS[data->hires_upscaler_index]));
-	png_metadata_add(md, "Sampler",		g_strdup(LIST_SAMPLES[data->sampler_index]));
-	png_metadata_add(md, "Scheduler",	g_strdup(LIST_SCHEDULES[data->scheduler_index]));
-	png_metadata_add(md, "Steps",		g_strdup_printf("%d", data->step_count_value));
-	png_metadata_add(md, "Seed",		g_strdup_printf("%lld", data->seed_value));
-	png_metadata_add(md, "Width",		g_strdup(LIST_RESOLUTIONS_STR[data->width_index]));
+	png_metadata_add(md, "NP-Model-Family",	g_strdup(LIST_MODEL_FAMILIES[data->checkpoint_family_index]));
+	png_metadata_add(md, "NP-Batch-Count",	g_strdup_printf("%d", data->batch_count_value));
+	png_metadata_add(md, "NP-Clip-Skip",	g_strdup_printf("%d", data->clip_skip_value));
+	png_metadata_add(md, "NP-Height",	g_strdup(LIST_RESOLUTIONS_STR[data->height_index]));
+	png_metadata_add(md, "NP-Hires-Steps",	g_strdup_printf("%d", data->hires_steps_value));
+	png_metadata_add(md, "NP-Hires-Upscaler",	g_strdup(LIST_HIRES_UPSCALERS[data->hires_upscaler_index]));
+	png_metadata_add(md, "NP-Sampler",		g_strdup(LIST_SAMPLES[data->sampler_index]));
+	png_metadata_add(md, "NP-Scheduler",	g_strdup(LIST_SCHEDULES[data->scheduler_index]));
+	png_metadata_add(md, "NP-Steps",		g_strdup_printf("%d", data->step_count_value));
+	png_metadata_add(md, "NP-Seed",		g_strdup_printf("%" G_GINT64_FORMAT, data->seed_value));
+	png_metadata_add(md, "NP-Width",	g_strdup(LIST_RESOLUTIONS_STR[data->width_index]));
 
 	GError *error = NULL;
 	if (!png_metadata_save(result_img_path, md, &error)) {
@@ -799,7 +799,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	GtkEditable *seed_entry_editable = gtk_editable_get_delegate(GTK_EDITABLE(data->seed_entry));
 
 	gint64 seed_value;
-	if (!seed_entry_get_value (seed_entry_editable, &seed_value)) {
+	if (!seed_entry_get_value(seed_entry_editable, &seed_value)) {
 		g_printerr ("[E] Seed entry had an invalid value at read time, using default value.\n");
 	}
 	snapshot_data->seed_value = seed_value;

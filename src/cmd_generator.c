@@ -296,7 +296,7 @@ static void append_common_generation_args(GenerationSnapshotData *data, gboolean
 	}
 
 	append_arg(data->sd_cmd_array, "--seed");
-	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%lld", data->seed_value >= -1 ? data->seed_value : DEFAULT_SEED));
+	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf ("%" G_GINT64_FORMAT, data->seed_value >= -1 ? data->seed_value : (gint64) DEFAULT_SEED));
 
 	append_arg(data->sd_cmd_array, "--steps");
 	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->step_count_value > 0 ? data->step_count_value : DEFAULT_N_STEPS));

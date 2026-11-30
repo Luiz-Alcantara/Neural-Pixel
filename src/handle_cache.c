@@ -461,7 +461,7 @@ void load_cache(gpointer user_data)
 
 		char *seed_str = g_hash_table_lookup(config_table, "seed");
 		if (seed_str) {
-			sscanf(seed_str, "%lld", &data->seed_value);
+			sscanf(seed_str, "%" G_GINT64_FORMAT, &data->seed_value);
 		} else {
 			data->seed_value = DEFAULT_SEED;
 		}
@@ -652,7 +652,7 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "upscaler_param_backend_index=%d\n", data->upscaler_param_backend_index);
 	fprintf(cf, "detector_runtime_backend_index=%d\n", data->detector_runtime_backend_index);
 	fprintf(cf, "detector_param_backend_index=%d\n", data->detector_param_backend_index);
-	fprintf(cf, "seed=%lld\n", data->seed_value);
+	g_fprintf(cf, "seed=%" G_GINT64_FORMAT "\n", data->seed_value);
 	fprintf(cf, "cfg_scale=%.1f\n", data->cfg_scale_value);
 	fprintf(cf, "cnet_strength=%.2f\n", data->cnet_strength_value);
 	fprintf(cf, "denoise_strength=%.2f\n", data->denoise_strength_value);
