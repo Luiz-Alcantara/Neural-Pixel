@@ -13,6 +13,20 @@ typedef enum {
 	NEGATIVE_EMBEDDING = 1,
 } EmbeddingType;
 
+typedef enum {
+	MODEL_FAMILY_ANIMA = 0,
+	MODEL_FAMILY_CHROMA = 1,
+	MODEL_FAMILY_FLUX1 = 2,
+	MODEL_FAMILY_FLUX2 = 3,
+	MODEL_FAMILY_FLUX3 = 4,
+	MODEL_FAMILY_KREA2 = 5,
+	MODEL_FAMILY_QWEN_IMAGE_2_1 = 6,
+	MODEL_FAMILY_QWEN_IMAGE_EDIT_2511 = 7,
+	MODEL_FAMILY_SD = 8,
+	MODEL_FAMILY_SD3 = 9,
+	MODEL_FAMILY_Z_IMAGE = 10,
+} ModelFamily;
+
 extern const char* APP_NAME_VERSION;
 extern const char* APP_AUTHOR;
 extern const char* APP_DESC;
@@ -68,6 +82,9 @@ extern const size_t LIST_VAE_TILE_SIZES_COUNT;
 extern const char* LIST_HIRES_UPSCALERS[];
 extern const size_t LIST_HIRES_UPSCALERS_COUNT;
 
+extern const char* LIST_MODEL_FAMILIES[];
+extern const size_t LIST_MODEL_FAMILIES_COUNT;
+
 extern const char* POSITIVE_PROMPT;
 extern const char* NEGATIVE_PROMPT;
 extern const char* DETECTOR_POSITIVE_PROMPT;
@@ -79,6 +96,7 @@ extern const char* EMPTY_IMG_PATH;
 extern const char* LOADING_IMG_PATH;
 extern const char* MASK_IMG_PATH;
 extern const int DEFAULT_BACKEND;
+extern const int DEFAULT_CHECKPOINT_FAMILY;
 extern const int DEFAULT_MODELS;
 extern const int DEFAULT_SAMPLER;
 extern const int DEFAULT_SCHEDULER;

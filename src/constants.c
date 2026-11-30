@@ -57,6 +57,9 @@ const size_t LIST_VAE_TILE_SIZES_COUNT = sizeof(LIST_VAE_TILE_SIZES) / sizeof(LI
 
 const char* LIST_HIRES_UPSCALERS[] = {"Disabled", "Lanczos", "Latent", "Latent (nearest)", "Latent (antialiased)", "Nearest", NULL};
 const size_t LIST_HIRES_UPSCALERS_COUNT = sizeof(LIST_HIRES_UPSCALERS) / sizeof(LIST_HIRES_UPSCALERS[0]);
+
+const char* LIST_MODEL_FAMILIES[] = {"Anima", "Chroma", "FLUX.1", "FLUX.2", "FLUX.3", "Krea-2", "Qwen Image 2.1", "Qwen Image Edit 2511", "SD 1.x | 2.x | SDXL", "SD 3.X", "Z-Image", NULL};
+const size_t LIST_MODEL_FAMILIES_COUNT = sizeof(LIST_MODEL_FAMILIES) / sizeof(LIST_MODEL_FAMILIES[0]);
  
 const char* POSITIVE_PROMPT = "masterpiece, high quality, realistic, ultra-detailed, rose, red flower, dewdrops, lush green grass, soft sunlight, cozy atmosphere, (bokeh, macro shot), depth of field, blurry background, mountain in distance, ethereal, RAW photo, photo noise, film grain";
 const char* NEGATIVE_PROMPT = "(worst quality, blurry, out of focus, hazy, low quality:1.4), text, watermark";
@@ -69,6 +72,7 @@ const char* EMPTY_IMG_PATH = "./resources/empty.png";
 const char* LOADING_IMG_PATH = "./resources/loading.png";
 const char* MASK_IMG_PATH = ".cache/mask.png";
 const int DEFAULT_BACKEND = 0;
+const int DEFAULT_CHECKPOINT_FAMILY = 8;
 const int DEFAULT_MODELS = 0;
 const int DEFAULT_SAMPLER = 9;
 const int DEFAULT_SCHEDULER = 8;

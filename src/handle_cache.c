@@ -25,7 +25,8 @@ void load_cache_fallback(gpointer user_data)
 	g_string_assign(data->text_enc_string, OPTIONAL_ITEMS);
 	g_string_assign(data->llm_vision_string, OPTIONAL_ITEMS);
 	g_string_assign(data->tokenizer_string, OPTIONAL_ITEMS);
-	
+
+	data->checkpoint_family_index = DEFAULT_CHECKPOINT_FAMILY;
 	data->sampler_index = DEFAULT_SAMPLER;
 	data->scheduler_index = DEFAULT_SCHEDULER;
 	data->w_index = DEFAULT_SIZE;
@@ -35,7 +36,6 @@ void load_cache_fallback(gpointer user_data)
 	data->kontext_bool = DISABLED_OPT;
 	data->detector_bool = DISABLED_OPT;
 	data->inpaint_bool = DISABLED_OPT;
-	data->sd_based_bool = ENABLED_OPT;
 	data->llm_bool = DISABLED_OPT;
 	data->hires_upscaler_index = DISABLED_OPT;
 	data->flash_attn_value = DISABLED_OPT;
@@ -159,6 +159,13 @@ void load_cache(gpointer user_data)
 			g_string_assign(data->tokenizer_string, OPTIONAL_ITEMS);
 		}
 
+		char *checkpoint_family_index_str = g_hash_table_lookup(config_table, "checkpoint_family_index");
+		if (checkpoint_family_index_str) {
+			sscanf(checkpoint_family_index_str, "%d", &data->checkpoint_family_index);
+		} else {
+			data->checkpoint_family_index = DEFAULT_CHECKPOINT_FAMILY;
+		}
+
 		char *sampler_index_str = g_hash_table_lookup(config_table, "sampler_index");
 		if (sampler_index_str) {
 			sscanf(sampler_index_str, "%d", &data->sampler_index);
@@ -224,13 +231,6 @@ void load_cache(gpointer user_data)
 			data->inpaint_bool = DISABLED_OPT;
 		} else {
 			data->inpaint_bool = DISABLED_OPT;
-		}
-
-		char *sd_based_bool_str = g_hash_table_lookup(config_table, "sd_based_bool");
-		if (sd_based_bool_str) {
-			sscanf(sd_based_bool_str, "%d", &data->sd_based_bool);
-		} else {
-			data->sd_based_bool = ENABLED_OPT;
 		}
 		
 		char *llm_bool_str = g_hash_table_lookup(config_table, "llm_bool");
@@ -611,6 +611,7 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "text_enc=%s\n", data->text_enc_filename);
 	fprintf(cf, "llm_vision=%s\n", data->llm_vision_filename);
 	fprintf(cf, "tokenizer=%s\n", data->tokenizer_filename);
+	fprintf(cf, "checkpoint_family_index=%d\n", data->checkpoint_family_index);
 	fprintf(cf, "sampler_index=%d\n", data->sampler_index);
 	fprintf(cf, "scheduler_index=%d\n", data->scheduler_index);
 	fprintf(cf, "img_width_index=%d\n", data->width_index);
@@ -620,7 +621,6 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "kontext_bool=%d\n", data->kontext_enabled);
 	fprintf(cf, "detector_bool=%d\n", data->detector_enabled);
 	fprintf(cf, "inpaint_bool=%d\n", data->inpaint_enabled);
-	fprintf(cf, "sd_based_bool=%d\n", data->sd_based_enabled);
 	fprintf(cf, "llm_bool=%d\n", data->llm_mode_enabled);
 	fprintf(cf, "hires_upscaler_index=%d\n", data->hires_upscaler_index);
 	fprintf(cf, "detector_confidence_value=%.2f\n", data->detector_confidence_value);

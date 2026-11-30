@@ -22,6 +22,7 @@ typedef struct {
 	GQueue *job_queue;
 	gboolean is_generating;
 	int sdpid;
+	int checkpoint_family_index;
 	int sampler_index;
 	int scheduler_index;
 	int w_index;
@@ -29,7 +30,6 @@ typedef struct {
 	int kontext_bool;
 	int detector_bool;
 	int inpaint_bool;
-	int sd_based_bool;
 	int llm_bool;
 	int hires_upscaler_index;
 	int vae_tiling_index;
@@ -110,7 +110,6 @@ typedef struct {
 	GtkWidget *llm_check;
 	GtkWidget *mmap_check;
 	GtkWidget *qwen_zero_cond_t_check;
-	GtkWidget *sd_based_check;
 	GtkWidget *taesd_check;
 	GtkWidget *update_cache_check;
 	GtkWidget *verbose_check;
@@ -152,6 +151,7 @@ typedef struct {
 	GtkWidget *hires_steps_spin;
 	GtkWidget *hires_denoise_spin;
 	GtkWidget *checkpoint_dd;
+	GtkWidget *checkpoint_family_dd;
 	GtkWidget *clip_g_dd;
 	GtkWidget *clip_l_dd;
 	GtkWidget *cnet_dd;
@@ -206,7 +206,6 @@ typedef struct {
 	gboolean llm_mode_enabled;
 	gboolean mmap_enabled;
 	gboolean qwen_zero_cond_t_enabled;
-	gboolean sd_based_enabled;
 	gboolean taesd_enabled;
 	gboolean update_cache_enabled;
 	gboolean verbose_enabled;
@@ -226,6 +225,7 @@ typedef struct {
 	GtkWidget *queue_size_label;
 	GtkWidget *main_overlay;
 	GtkWidget *win;
+	int checkpoint_family_index;
 	int batch_count_value;
 	int clip_skip_value;
 	int cnet_param_backend_index;
@@ -390,6 +390,7 @@ typedef struct {
 	GtkTextBuffer *neg_tb;
 	GtkWidget *box_model_adapters_cards;
 	GtkWidget *checkpoint_dd;
+	GtkWidget *checkpoint_family_dd;
 	GtkWidget *detector_dd;
 	GtkWidget *vae_dd;
 	GtkWidget *cnet_dd;
@@ -427,7 +428,6 @@ typedef struct {
 	GtkWidget *kontext_check;
 	GtkWidget *detector_check;
 	GtkWidget *inpaint_check;
-	GtkWidget *sd_based_check;
 	GtkWidget *llm_check;
 	GtkWidget *mmap_check;
 	GtkWidget *fa_auto_btn;

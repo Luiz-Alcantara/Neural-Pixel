@@ -100,9 +100,10 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *neg_tv;
 	GtkTextBuffer *neg_tb;
 
-	GtkWidget *box_checkpoint, *box_checkpoint_buttons;
+	GtkWidget *box_checkpoint;
 	GtkWidget *generate_btn;
-	GtkWidget *checkpoint_lab, *checkpoint_dd, *sd_based_check;
+	GtkWidget *checkpoint_lab, *checkpoint_dd;
+	GtkWidget *checkpoint_family_lab, *checkpoint_family_dd;
 
 	GtkWidget *model_adapters_visibility_toggle_btn;
 	GtkWidget *box_model_adapters, *box_model_adapters_inner, *box_model_adapters_cards;
@@ -708,17 +709,11 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(box_checkpoint, "inner_box");
 	gtk_box_append (GTK_BOX (box_properties), box_checkpoint);
 	
-	checkpoint_lab = gtk_label_new ("Checkpoint ⓘ");
+	checkpoint_lab = gtk_label_new ("Checkpoint (Required) ⓘ");
 	gtk_widget_set_halign(checkpoint_lab, LABEL_ALIGNMENT);
 	gtk_widget_add_css_class(checkpoint_lab, "param_label");
 	gtk_widget_set_tooltip_text(checkpoint_lab, "Choose the base model file that drives image generation.");
 	gtk_box_append (GTK_BOX (box_checkpoint), checkpoint_lab);
-	
-	box_checkpoint_buttons = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, SMALL_SPACING);
-	gtk_widget_set_margin_end (box_checkpoint_buttons, MEDIUM_SPACING);
-	gtk_widget_set_margin_start (box_checkpoint_buttons, MEDIUM_SPACING);
-	gtk_widget_set_margin_bottom (box_checkpoint_buttons, LARGE_SPACING);
-	gtk_box_append (GTK_BOX (box_checkpoint), box_checkpoint_buttons);
 
 	generate_btn = gtk_button_new_with_label ("Add to Queue");
 	gtk_widget_add_css_class(generate_btn, "gen_btn");
@@ -726,14 +721,25 @@ app_activate (GApplication *app, gpointer user_data)
 	
 	checkpoint_dd = gen_checkpoint_dd(CHECKPOINTS_PATH, app_data->checkpoint_string, generate_btn);
 	if (checkpoint_dd == NULL) g_application_quit(G_APPLICATION(app));
+	gtk_widget_set_margin_end (checkpoint_dd, MEDIUM_SPACING);
+	gtk_widget_set_margin_start (checkpoint_dd, MEDIUM_SPACING);
 	gtk_widget_set_hexpand (checkpoint_dd, TRUE);
-	gtk_box_append (GTK_BOX (box_checkpoint_buttons), checkpoint_dd);
+	gtk_box_append (GTK_BOX (box_checkpoint), checkpoint_dd);
+
+	checkpoint_family_lab = gtk_label_new ("Model Family (Required) ⓘ");
+	gtk_widget_set_halign(checkpoint_family_lab, LABEL_ALIGNMENT);
+	gtk_widget_add_css_class(checkpoint_family_lab, "param_label");
+	gtk_widget_set_tooltip_text(checkpoint_family_lab,
+		"Sets the family of the chosen base model,\nselecting the wrong one will cause generation errors.");
+	gtk_box_append (GTK_BOX (box_checkpoint), checkpoint_family_lab);
 	
-	sd_based_check = gtk_check_button_new_with_label("SD Ckpt");
-	gtk_widget_add_css_class(sd_based_check, "custom_check");
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(sd_based_check), app_data->sd_based_bool == 1 ? TRUE : FALSE);
-	gtk_widget_set_tooltip_text(GTK_WIDGET(sd_based_check), "Uncheck for non Stable Diffusion based checkpoints\n(e.g., Flux, Chroma, Qwen).");
-	gtk_box_append (GTK_BOX (box_checkpoint_buttons), sd_based_check);
+	checkpoint_family_dd = gen_const_dd(LIST_MODEL_FAMILIES, &app_data->checkpoint_family_index);
+	if (checkpoint_family_dd == NULL) g_application_quit(G_APPLICATION(app));
+	gtk_widget_set_margin_end (checkpoint_family_dd, MEDIUM_SPACING);
+	gtk_widget_set_margin_start (checkpoint_family_dd, MEDIUM_SPACING);
+	gtk_widget_set_margin_bottom (checkpoint_family_dd, LARGE_SPACING);
+	gtk_widget_set_hexpand (checkpoint_family_dd, TRUE);
+	gtk_box_append(GTK_BOX(box_checkpoint), checkpoint_family_dd);
 
 	//Set Model Adapters Widgets
 	box_model_adapters = gtk_box_new(GTK_ORIENTATION_VERTICAL, LARGE_SPACING);
@@ -1974,6 +1980,7 @@ app_activate (GApplication *app, gpointer user_data)
 	reset_d->neg_tb = neg_tb;
 	reset_d->box_model_adapters_cards = box_model_adapters_cards;
 	reset_d->checkpoint_dd = checkpoint_dd;
+	reset_d->checkpoint_family_dd = checkpoint_family_dd;
 	reset_d->detector_dd = detector_dd;
 	reset_d->vae_dd = vae_dd;
 	reset_d->cnet_dd = cnet_dd;
@@ -2011,7 +2018,6 @@ app_activate (GApplication *app, gpointer user_data)
 	reset_d->kontext_check = kontext_check;
 	reset_d->detector_check = detector_check;
 	reset_d->inpaint_check = inpaint_check;
-	reset_d->sd_based_check = sd_based_check;
 	reset_d->llm_check = llm_check;
 	reset_d->mmap_check = mmap_check;
 	reset_d->fa_auto_btn = fa_auto_btn;
@@ -2160,7 +2166,6 @@ app_activate (GApplication *app, gpointer user_data)
 	gen_d->taesd_check = taesd_check;
 	gen_d->update_cache_check = update_cache_check;
 	gen_d->verbose_check = verbose_check;
-	gen_d->sd_based_check = sd_based_check;
 	gen_d->width_dd = width_dd;
 	gen_d->height_dd = height_dd;
 	gen_d->sampler_dd = sampler_dd;
@@ -2199,6 +2204,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gen_d->hires_steps_spin = hires_steps_spin;
 	gen_d->hires_denoise_spin = hires_denoise_spin;
 	gen_d->checkpoint_dd = checkpoint_dd;
+	gen_d->checkpoint_family_dd = checkpoint_family_dd;
 	gen_d->clip_g_dd = clip_g_dd;
 	gen_d->clip_l_dd = clip_l_dd;
 	gen_d->cnet_dd = cnet_dd;

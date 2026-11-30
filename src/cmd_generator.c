@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gtk/gtk.h>
+#include "cmd_generator.h"
 #include "constants.h"
 #include "file_utils.h"
 #include "structs.h"
@@ -9,326 +10,681 @@
 #include "str_utils.h"
 #include "widgets_cb.h"
 
+static gboolean is_selected_value(const char *value)
+{
+	return value != NULL && value[0] != '\0' && strcmp(value, OPTIONAL_ITEMS) != 0;
+}
+
+static gboolean has_input_image(const GenerationSnapshotData *data)
+{
+	return is_selected_value(data->img2img_file_path);
+}
+
+static gboolean is_adetailer_active(const GenerationSnapshotData *data, gboolean allow_controlnet)
+{
+	if (!data->detector_enabled || !has_input_image(data) || !is_selected_value(data->detector_filename)) {
+		return FALSE;
+	}
+	if (allow_controlnet && is_selected_value(data->cnet_filename)) {
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static gboolean has_gguf_extension(const char *filename)
+{
+	if (filename == NULL) return FALSE;
+	size_t len = strlen(filename);
+	return len > 5 && g_ascii_strcasecmp(filename + len - 5, ".gguf") == 0;
+}
+
 static int sanitize_backend_selection(int selected_index)
 {
-	if (selected_index >= 0 && selected_index < LIST_BACKENDS_COUNT - 1) return selected_index;
+	if (selected_index >= 0 && (size_t)selected_index < LIST_BACKENDS_COUNT - 1) return selected_index;
 	g_warning("[W] Invalid backend index %d; falling back to default backend (index 0)\n", selected_index);
 	return 0;
 }
 
-void gen_sd_string(GenerationSnapshotData *data)
+static void append_arg(GPtrArray *cmd, const char *arg)
 {
-	g_ptr_array_set_size(data->sd_cmd_array, 0);
+	g_ptr_array_add(cmd, g_strdup(arg));
+}
 
+static void append_arg_pair(GPtrArray *cmd, const char *flag, const char *value)
+{
+	g_ptr_array_add(cmd, g_strdup(flag));
+	g_ptr_array_add(cmd, g_strdup(value));
+}
+
+static void append_arg_path(GPtrArray *cmd, const char *flag, const char *dir, const char *filename)
+{
+	g_ptr_array_add(cmd, g_strdup(flag));
+	g_ptr_array_add(cmd, g_strdup_printf("%s/%s", dir, filename));
+}
+
+static void append_executable_and_mode(GenerationSnapshotData *data, gboolean allow_controlnet)
+{
 	#ifdef G_OS_WIN32
 		gchar *current_dir = g_get_current_dir();
 		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s\\sd", current_dir));
 		g_free(current_dir);
 	#else
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("./sd"));
+		append_arg(data->sd_cmd_array, "./sd");
 	#endif
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--mode"));
-	
-	if (data->detector_enabled && data->img2img_file_path != NULL &&
-	strcmp(data->img2img_file_path, "None") != 0 && data->detector_filename != NULL &&
-	strcmp(data->detector_filename, "None") != 0 && data->cnet_filename != NULL && strcmp(data->cnet_filename, "None") == 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("adetailer"));
+	append_arg_pair(data->sd_cmd_array, "--mode",
+		is_adetailer_active(data, allow_controlnet) ? "adetailer" : "img_gen");
+}
+
+static void append_base_model(GenerationSnapshotData *data, const char *flag, const char *family_name)
+{
+	if (is_selected_value(data->checkpoint_filename)) {
+		append_arg_path(data->sd_cmd_array, flag, CHECKPOINTS_PATH, data->checkpoint_filename);
 	} else {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("img_gen"));
+		g_warning("[W] %s requires %s, but no base model is selected.\n", family_name, flag);
 	}
+}
 
-	if (data->checkpoint_filename != NULL) {
-		if (data->sd_based_enabled) {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--model"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/checkpoints/%s", data->checkpoint_filename));
+static void append_vae(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name, const char *missing_note)
+{
+	if (is_selected_value(data->vae_filename)) {
+		append_arg_path(data->sd_cmd_array, "--vae", VAES_PATH, data->vae_filename);
+	} else if (warn_if_missing) {
+		if (missing_note != NULL) {
+			g_warning("[W] %s normally requires --vae (%s), but no VAE is selected.\n", family_name, missing_note);
 		} else {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--diffusion-model"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/checkpoints/%s", data->checkpoint_filename));
+			g_warning("[W] %s requires --vae, but no VAE is selected.\n", family_name);
 		}
 	}
+}
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--lora-model-dir"));
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("./models/loras"));
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--embd-dir"));
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("./models/embeddings"));
-
-	if (data->vae_filename != NULL && strcmp(data->vae_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--vae"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/vae/%s", data->vae_filename));
+static void append_text_encoder(GenerationSnapshotData *data, const char *flag, gboolean warn_if_missing, const char *family_name)
+{
+	if (is_selected_value(data->text_enc_filename)) {
+		append_arg_path(data->sd_cmd_array, flag, TEXT_ENCODERS_PATH, data->text_enc_filename);
+	} else if (warn_if_missing) {
+		g_warning("[W] %s requires %s, but no text encoder is selected.\n", family_name, flag);
 	}
+}
 
-	if (data->img2img_file_path != NULL && strcmp(data->img2img_file_path, "None") == 0 && data->detector_enabled) {
-		show_simple_message(data->win, "ADetailer is enabled, but no base image is set.", "ADetailer will be skipped and a normal generation will be performed. If this is not what you intended, cancel the current generation.", 1);
+static void append_clip_l(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
+{
+	if (is_selected_value(data->clip_l_filename)) {
+		append_arg_path(data->sd_cmd_array, "--clip_l", CLIPS_PATH, data->clip_l_filename);
+	} else if (warn_if_missing) {
+		g_warning("[W] %s requires --clip_l, but no CLIP-L model is selected.\n", family_name);
 	}
+}
 
-	if (data->img2img_file_path != NULL && strcmp(data->img2img_file_path, "None") != 0) {
-		if (data->cnet_filename != NULL && strcmp(data->cnet_filename, "None") != 0) {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--control-net"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/controlnet/%s", data->cnet_filename));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--control-image"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup(data->img2img_file_path));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--control-strength"));
-			g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->cnet_strength_value));
+static void append_clip_g(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
+{
+	if (is_selected_value(data->clip_g_filename)) {
+		append_arg_path(data->sd_cmd_array, "--clip_g", CLIPS_PATH, data->clip_g_filename);
+	} else if (warn_if_missing) {
+		g_warning("[W] %s requires --clip_g, but no CLIP-G model is selected.\n", family_name);
+	}
+}
+
+static void append_llm_vision(GenerationSnapshotData *data, gboolean warn_if_gguf_edit, const char *family_name)
+{
+	if (is_selected_value(data->llm_vision_filename)) {
+		append_arg_path(data->sd_cmd_array, "--llm_vision", LLM_VISION_PATH, data->llm_vision_filename);
+	} else if (warn_if_gguf_edit && has_input_image(data) && has_gguf_extension(data->text_enc_filename)) {
+		g_warning("[W] %s image editing with a GGUF text encoder requires --llm_vision, but none is selected.\n", family_name);
+	}
+}
+
+static void append_tokenizer(GenerationSnapshotData *data)
+{
+	if (is_selected_value(data->tokenizer_filename)) {
+		append_arg_path(data->sd_cmd_array, "--tokenizer", TOKENIZER_PATH, data->tokenizer_filename);
+	}
+}
+
+static void append_flow_shift(GenerationSnapshotData *data)
+{
+	if (data->flow_shift_value > 0.0) {
+		append_arg(data->sd_cmd_array, "--flow-shift");
+		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.1f", data->flow_shift_value));
+	}
+}
+
+static void append_adetailer_or_inpaint(GenerationSnapshotData *data)
+{
+	if (data->detector_enabled && is_selected_value(data->detector_filename)) {
+		const char *pos_adapters = data->positive_adapters ? data->positive_adapters : "";
+		const char *neg_adapters = data->negative_adapters ? data->negative_adapters : "";
+
+		append_arg_path(data->sd_cmd_array, "--ad-model", DETECTOR_PATH, data->detector_filename);
+
+		if (!is_string_blank(data->detector_positive_prompt)) {
+			append_arg(data->sd_cmd_array, "--ad-prompt");
+			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_positive_prompt, pos_adapters));
+		}
+
+		if (!is_string_blank(data->detector_negative_prompt)) {
+			append_arg(data->sd_cmd_array, "--ad-negative-prompt");
+			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_negative_prompt, neg_adapters));
+		}
+
+		char *confidence_str = ascii_format_double("%.2f", data->detector_confidence_value);
+		char *denoise_str = ascii_format_double("%.2f", data->detector_denoise_value);
+
+		append_arg(data->sd_cmd_array, "--extra-ad-args");
+		g_ptr_array_add(
+			data->sd_cmd_array,
+			g_strdup_printf(
+				"confidence=%s,"
+				"denoising_strength=%s,"
+				"inpaint_width=%d,"
+				"inpaint_height=%d,"
+				"inpaint_padding=%d,"
+				"input_size=%d,"
+				"mask_blur=%d",
+				confidence_str,
+				denoise_str,
+				data->detector_inpaint_size_value,
+				data->detector_inpaint_size_value,
+				data->detector_inpaint_padding_value,
+				data->detector_input_size_value,
+				data->detector_mask_blur_value
+			)
+		);
+
+		g_free(confidence_str);
+		g_free(denoise_str);
+	} else if (data->inpaint_enabled) {
+		if (check_file_exists(MASK_IMG_PATH, 0) == 1) {
+			append_arg_pair(data->sd_cmd_array, "--mask", MASK_IMG_PATH);
 		} else {
-			if (data->kontext_enabled || data->qwen_zero_cond_t_enabled || !data->sd_based_enabled) {
-				g_ptr_array_add(data->sd_cmd_array, g_strdup("--ref-image"));
+			show_simple_message(data->win, "Could not find mask image.",
+				"Please check that you’ve saved the mask image.", 1);
+		}
+	}
+}
+
+static void warn_adetailer_without_input_image(GenerationSnapshotData *data)
+{
+	if (!has_input_image(data) && data->detector_enabled) {
+		show_simple_message(data->win, "ADetailer is enabled, but no base image is set.",
+			"ADetailer will be skipped and a normal generation will be performed. If this is not what you intended, cancel the current generation.", 1);
+	}
+}
+
+static void append_input_image_init(GenerationSnapshotData *data)
+{
+	warn_adetailer_without_input_image(data);
+
+	if (has_input_image(data)) {
+		append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
+		append_arg(data->sd_cmd_array, "--strength");
+		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
+		append_adetailer_or_inpaint(data);
+	}
+}
+
+static void append_input_image_ref(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
+{
+	if (is_adetailer_active(data, FALSE)) {
+		append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
+		append_arg(data->sd_cmd_array, "--strength");
+		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
+		append_adetailer_or_inpaint(data);
+		return;
+	}
+
+	warn_adetailer_without_input_image(data);
+
+	if (has_input_image(data)) {
+		append_arg_pair(data->sd_cmd_array, "--ref-image", data->img2img_file_path);
+		if (data->inpaint_enabled) {
+			if (check_file_exists(MASK_IMG_PATH, 0) == 1) {
+				append_arg_pair(data->sd_cmd_array, "--mask", MASK_IMG_PATH);
 			} else {
-				g_ptr_array_add(data->sd_cmd_array, g_strdup("--init-img"));
-			}
-			g_ptr_array_add(data->sd_cmd_array, g_strdup(data->img2img_file_path));
-
-			if (data->sd_based_enabled && !data->kontext_enabled && !data->qwen_zero_cond_t_enabled) {
-				g_ptr_array_add(data->sd_cmd_array, g_strdup("--strength"));
-				g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
-			}
-
-			if (data->detector_enabled && data->detector_filename != NULL && strcmp(data->detector_filename, "None") != 0) {
-				g_ptr_array_add(data->sd_cmd_array, g_strdup("--ad-model"));
-				g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/detectors/%s", data->detector_filename));
-
-				if (!is_string_blank(data->detector_positive_prompt)) {
-					g_ptr_array_add(data->sd_cmd_array, g_strdup("--ad-prompt"));
-					g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_positive_prompt, data->positive_adapters));
-				}
-
-				if (!is_string_blank(data->detector_negative_prompt)) {
-					g_ptr_array_add(data->sd_cmd_array, g_strdup("--ad-negative-prompt"));
-					g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_negative_prompt, data->negative_adapters));
-				}
-
-				g_ptr_array_add(data->sd_cmd_array, g_strdup("--extra-ad-args"));
-				g_ptr_array_add(
-					data->sd_cmd_array,
-					g_strdup_printf(
-						"confidence=%.2f,"
-						"denoising_strength=%.2f,"
-						"inpaint_width=%d,"
-						"inpaint_height=%d,"
-						"inpaint_padding=%d,"
-						"input_size=%d,"
-						"mask_blur=%d",
-						data->detector_confidence_value,
-						data->detector_denoise_value,
-						data->detector_inpaint_size_value,
-						data->detector_inpaint_size_value,
-						data->detector_inpaint_padding_value,
-						data->detector_input_size_value,
-						data->detector_mask_blur_value
-					)
-				);
-			} else if (data->inpaint_enabled) {
-				int result = check_file_exists(MASK_IMG_PATH, 0);
-
-				if (result == 1) {
-					g_ptr_array_add(data->sd_cmd_array, g_strdup("--mask"));
-					g_ptr_array_add(data->sd_cmd_array, g_strdup(MASK_IMG_PATH));
-				} else {
-					show_simple_message(data->win, "Could not find mask image.",
+				show_simple_message(data->win, "Could not find mask image.",
 					"Please check that you’ve saved the mask image.", 1);
-				}
 			}
 		}
+	} else if (warn_if_missing) {
+		g_warning("[W] %s requires --ref-image, but no input image is selected.\n", family_name);
 	}
+}
 
-	if (data->hires_upscaler_index < LIST_HIRES_UPSCALERS_COUNT - 1 && data->hires_upscaler_index > 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--hires"));
+static void append_hires_and_upscaler(GenerationSnapshotData *data)
+{
+	if (data->hires_upscaler_index > 0 && (size_t)data->hires_upscaler_index < LIST_HIRES_UPSCALERS_COUNT - 1) {
+		append_arg(data->sd_cmd_array, "--hires");
+		append_arg_pair(data->sd_cmd_array, "--hires-upscaler", LIST_HIRES_UPSCALERS[data->hires_upscaler_index]);
 
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--hires-upscaler"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_HIRES_UPSCALERS[(data->hires_upscaler_index)]));
-
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--hires-scale"));
+		append_arg(data->sd_cmd_array, "--hires-scale");
 		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->hires_scale_value));
 
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--hires-steps"));
+		append_arg(data->sd_cmd_array, "--hires-steps");
 		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->hires_steps_value));
 
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--hires-denoising-strength"));
+		append_arg(data->sd_cmd_array, "--hires-denoising-strength");
 		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->hires_denoise_value));
 	}
 
-	if (data->upscaler_filename != NULL && strcmp(data->upscaler_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--upscale-model"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/upscale_models/%s", data->upscaler_filename));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--upscale-repeats"));
+	if (is_selected_value(data->upscaler_filename)) {
+		append_arg_path(data->sd_cmd_array, "--upscale-model", UPSCALES_PATH, data->upscaler_filename);
+		append_arg(data->sd_cmd_array, "--upscale-repeats");
 		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->upscale_passes_value));
 	}
+}
 
-	if (data->clip_l_filename != NULL && strcmp(data->clip_l_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--clip_l"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/clips/%s", data->clip_l_filename));
-	}
-
-	if (data->clip_g_filename != NULL && strcmp(data->clip_g_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--clip_g"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/clips/%s", data->clip_g_filename));
-	}
-
-	if (data->text_enc_filename != NULL && strcmp(data->text_enc_filename, "None") != 0) {
-		if (data->llm_mode_enabled) {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--llm"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/text_encoders/%s", data->text_enc_filename));
-		} else {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--t5xxl"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/text_encoders/%s", data->text_enc_filename));
-		}
-	}
-
-	if (data->llm_vision_filename != NULL && strcmp(data->llm_vision_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--llm_vision"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/llm_vision/%s", data->llm_vision_filename));
-	}
-
-	if (data->tokenizer_filename != NULL && strcmp(data->tokenizer_filename, "None") != 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--tokenizer"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("./models/tokenizer/%s", data->tokenizer_filename));
-	}
-
-	if (!data->sd_based_enabled) {
-		if (data->flow_shift_value && data->flow_shift_value > 0.0) {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--flow-shift"));
-			g_ptr_array_add(data->sd_cmd_array, data->flow_shift_value ?
-				g_strdup_printf("%.1f", data->flow_shift_value) :
-				g_strdup_printf("%.1f", DEFAULT_FLOW_SHIFT));
-		}
-	}
-
+static void append_common_generation_args(GenerationSnapshotData *data, gboolean include_clip_skip)
+{
 	if (data->mmap_enabled) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--mmap"));
+		append_arg(data->sd_cmd_array, "--mmap");
 	}
 
-	if (data->taesd_enabled) {
-		if (check_file_exists("./models/vae/taesd_decoder.safetensors", 0) == 1) {
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("--taesd"));
-			g_ptr_array_add(data->sd_cmd_array, g_strdup("./models/vae/taesd_decoder.safetensors"));
-		} else {
-			g_printerr("Error loading file '.models/vae/taesd_decoder.safetensors'. The file must be located in this exact path and have the correct name.\n");
-		}
-	}
-
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--cfg-scale"));
+	append_arg(data->sd_cmd_array, "--cfg-scale");
 	g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.1f", data->cfg_scale_value));
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--clip-skip"));
-	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->clip_skip_value));
-
-	if (data->sampler_index < LIST_SAMPLES_COUNT - 1) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--sampling-method"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_SAMPLES[(data->sampler_index)]));
+	if (include_clip_skip) {
+		append_arg(data->sd_cmd_array, "--clip-skip");
+		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->clip_skip_value));
 	}
 
-	if (data->scheduler_index < LIST_SCHEDULES_COUNT - 1) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--scheduler"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_SCHEDULES[(data->scheduler_index)]));
+	if (data->sampler_index >= 0 && (size_t)data->sampler_index < LIST_SAMPLES_COUNT - 1) {
+		append_arg_pair(data->sd_cmd_array, "--sampling-method", LIST_SAMPLES[data->sampler_index]);
 	}
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--seed"));
-	g_ptr_array_add(data->sd_cmd_array, data->seed_value ? g_strdup_printf("%lld", data->seed_value) : g_strdup_printf("%lld", DEFAULT_SEED));
-
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--steps"));
-	g_ptr_array_add(data->sd_cmd_array, data->step_count_value ? g_strdup_printf("%d", data->step_count_value) : g_strdup_printf("%d", DEFAULT_N_STEPS));
-
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--batch-count"));
-	g_ptr_array_add(data->sd_cmd_array, data->batch_count_value ? g_strdup_printf("%d", data->batch_count_value) : g_strdup_printf("%d", DEFAULT_BATCH_COUNT));
-
-	if (data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1 && data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--width"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_RESOLUTIONS_STR[(data->width_index)]));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--height"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_RESOLUTIONS_STR[(data->height_index)]));
+	if (data->scheduler_index >= 0 && (size_t)data->scheduler_index < LIST_SCHEDULES_COUNT - 1) {
+		append_arg_pair(data->sd_cmd_array, "--scheduler", LIST_SCHEDULES[data->scheduler_index]);
 	}
 
-	if (data->vae_tiling_index < LIST_VAE_TILE_SIZES_COUNT - 1 && data->vae_tiling_index > 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--vae-tiling"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--vae-tile-size"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(LIST_VAE_TILE_SIZES[(data->vae_tiling_index)]));
+	append_arg(data->sd_cmd_array, "--seed");
+	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%lld", data->seed_value >= -1 ? data->seed_value : DEFAULT_SEED));
+
+	append_arg(data->sd_cmd_array, "--steps");
+	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->step_count_value > 0 ? data->step_count_value : DEFAULT_N_STEPS));
+
+	append_arg(data->sd_cmd_array, "--batch-count");
+	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->batch_count_value > 0 ? data->batch_count_value : DEFAULT_BATCH_COUNT));
+
+	if (data->width_index >= 0 && (size_t)data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1 &&
+	    data->height_index >= 0 && (size_t)data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
+		append_arg_pair(data->sd_cmd_array, "--width", LIST_RESOLUTIONS_STR[data->width_index]);
+		append_arg_pair(data->sd_cmd_array, "--height", LIST_RESOLUTIONS_STR[data->height_index]);
+	}
+
+	if (data->vae_tiling_index > 0 && (size_t)data->vae_tiling_index < LIST_VAE_TILE_SIZES_COUNT - 1) {
+		append_arg(data->sd_cmd_array, "--vae-tiling");
+		append_arg_pair(data->sd_cmd_array, "--vae-tile-size", LIST_VAE_TILE_SIZES[data->vae_tiling_index]);
 	}
 
 	if (data->flash_attn_value == 2) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--flash-attn"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("on"));
+		append_arg_pair(data->sd_cmd_array, "--flash-attn", "on");
 	} else if (data->flash_attn_value == 1) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--flash-attn"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("off,diffusion=on"));
+		append_arg_pair(data->sd_cmd_array, "--flash-attn", "off,diffusion=on");
 	} else if (data->flash_attn_value == 0) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--flash-attn"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("auto"));
+		append_arg_pair(data->sd_cmd_array, "--flash-attn", "auto");
 	}
+}
 
-	if (!data->chroma_dit_mask_enabled || data->qwen_zero_cond_t_enabled) {
-		GString *model_args = g_string_new(NULL);
-
-		if (!data->chroma_dit_mask_enabled) g_string_append(model_args, "chroma_use_dit_mask=false");
-
-		if (data->qwen_zero_cond_t_enabled) {
-			if (model_args->len > 0) g_string_append_c(model_args, ',');
-			g_string_append(model_args, "qwen_image_zero_cond_t=true");
-		}
-
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--model-args"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup(model_args->str));
-		g_string_free(model_args, TRUE);
-	}
+static void append_prompts(GenerationSnapshotData *data)
+{
+	const char *pos_adapters = data->positive_adapters ? data->positive_adapters : "";
+	const char *neg_prompt = data->negative_prompt ? data->negative_prompt : "";
+	const char *neg_adapters = data->negative_adapters ? data->negative_adapters : "";
 
 	if (data->positive_prompt != NULL) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--prompt"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->positive_prompt, data->positive_adapters));
+		append_arg(data->sd_cmd_array, "--prompt");
+		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->positive_prompt, pos_adapters));
 	}
 
-	if (!is_string_blank(data->negative_prompt) || !is_string_blank(data->negative_adapters)) {
-		g_ptr_array_add(data->sd_cmd_array, g_strdup("--negative-prompt"));
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->negative_prompt, data->negative_adapters));
+	if (!is_string_blank(neg_prompt) || !is_string_blank(neg_adapters)) {
+		append_arg(data->sd_cmd_array, "--negative-prompt");
+		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", neg_prompt, neg_adapters));
 	}
+}
 
+static void append_backend_args(GenerationSnapshotData *data)
+{
 	char *runtime_backend_str = g_strdup_printf("diffusion=%s,te=%s,vae=%s,controlnet=%s,upscaler=%s,detector=%s",
-	LIST_BACKENDS[sanitize_backend_selection(data->model_runtime_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->te_runtime_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->vae_runtime_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->cnet_runtime_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->upscaler_runtime_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->detector_runtime_backend_index)]);
+		LIST_BACKENDS[sanitize_backend_selection(data->model_runtime_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->te_runtime_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->vae_runtime_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->cnet_runtime_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->upscaler_runtime_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->detector_runtime_backend_index)]);
 
 	char *parameter_backend_str = g_strdup_printf("diffusion=%s,te=%s,vae=%s,controlnet=%s,upscaler=%s,detector=%s",
-	LIST_BACKENDS[sanitize_backend_selection(data->model_param_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->te_param_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->vae_param_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->cnet_param_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->upscaler_param_backend_index)],
-	LIST_BACKENDS[sanitize_backend_selection(data->detector_param_backend_index)]);
+		LIST_BACKENDS[sanitize_backend_selection(data->model_param_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->te_param_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->vae_param_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->cnet_param_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->upscaler_param_backend_index)],
+		LIST_BACKENDS[sanitize_backend_selection(data->detector_param_backend_index)]);
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--backend"));
+	append_arg(data->sd_cmd_array, "--backend");
 	g_ptr_array_add(data->sd_cmd_array, runtime_backend_str);
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--params-backend"));
+	append_arg(data->sd_cmd_array, "--params-backend");
 	g_ptr_array_add(data->sd_cmd_array, parameter_backend_str);
+}
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup("--output"));
-
+static void append_output_path(GenerationSnapshotData *data)
+{
 	char *output_str = NULL;
 	char *out_timestamp = get_time_str();
-	char *batch_suf = (data->batch_count_value > 1) ? "_%02d" : "";
+	const char *batch_suf = (data->batch_count_value > 1) ? "_%02d" : "";
 
-	if (!out_timestamp) g_printerr("Failed to acquire timestamp. Using default value.\nTry restarting the app or deleting the '.cache' folder. If the issue persists, please report it.\n");
+	if (!out_timestamp) {
+		g_printerr("Failed to acquire timestamp. Using default value.\nTry restarting the app or deleting the '.cache' folder. If the issue persists, please report it.\n");
+	}
 
 	#ifdef G_OS_WIN32
 		if (out_timestamp) {
 			output_str = g_strdup_printf(".\\outputs\\IMG_%s%s.png", out_timestamp, batch_suf);
 		} else {
-			output_str = g_strdup_printf(".\\outputs\\IMG_%s.png", batch_suf);
+			output_str = g_strdup_printf(".\\outputs\\IMG%s.png", batch_suf);
 		}
 	#else
 		if (out_timestamp) {
-			output_str = g_strdup_printf("./outputs/IMG_%s%s.png", out_timestamp, batch_suf);
+			output_str = g_strdup_printf("%s/IMG_%s%s.png", OUTPUTS_PATH, out_timestamp, batch_suf);
 		} else {
-			output_str = g_strdup_printf("./outputs/IMG_%s.png", batch_suf);
+			output_str = g_strdup_printf("%s/IMG%s.png", OUTPUTS_PATH, batch_suf);
 		}
 	#endif
 
 	if (out_timestamp) free(out_timestamp);
 
+	g_clear_pointer(&data->output_path, g_free);
 	data->output_path = get_unique_filepath(output_str);
 
-	g_ptr_array_add(data->sd_cmd_array, g_strdup(data->output_path));
+	if (data->output_path != NULL) {
+		append_arg_pair(data->sd_cmd_array, "--output", data->output_path);
+	}
+}
+
+static void build_anima_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Anima");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Anima", NULL);
+	append_text_encoder(data, "--llm", TRUE, "Anima");
+	append_tokenizer(data);
+	append_input_image_init(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_chroma_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Chroma");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Chroma", "not needed for pixel-space Chroma1-Radiance");
+	append_text_encoder(data, "--t5xxl", TRUE, "Chroma");
+	append_tokenizer(data);
+	append_input_image_init(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+
+	if (!data->chroma_dit_mask_enabled) {
+		append_arg_pair(data->sd_cmd_array, "--model-args", "chroma_use_dit_mask=false");
+	}
+
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_flux1_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "FLUX.1");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "FLUX.1", NULL);
+	append_clip_l(data, TRUE, "FLUX.1");
+	append_text_encoder(data, "--t5xxl", TRUE, "FLUX.1");
+	append_tokenizer(data);
+
+	if (data->kontext_enabled) {
+		append_input_image_ref(data, TRUE, "FLUX.1 Kontext");
+	} else {
+		append_input_image_init(data);
+	}
+
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_flux2_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "FLUX.2");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "FLUX.2", NULL);
+	append_text_encoder(data, "--llm", TRUE, "FLUX.2");
+	append_tokenizer(data);
+	append_input_image_ref(data, FALSE, "FLUX.2");
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_flux3_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "FLUX.3");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "FLUX.3", NULL);
+	append_text_encoder(data, "--llm", TRUE, "FLUX.3");
+	append_tokenizer(data);
+	append_input_image_ref(data, FALSE, "FLUX.3");
+	append_flow_shift(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_krea2_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Krea-2");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Krea-2", NULL);
+	append_text_encoder(data, "--llm", TRUE, "Krea-2");
+	append_tokenizer(data);
+	append_input_image_init(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_qwen2_1_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Qwen Image 2.1");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Qwen Image 2.1", NULL);
+	append_text_encoder(data, "--llm", TRUE, "Qwen Image 2.1");
+	append_llm_vision(data, TRUE, "Qwen Image 2.1");
+	append_tokenizer(data);
+	append_input_image_ref(data, FALSE, "Qwen Image 2.1");
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	/* Missing widgets/parameters in structs.h:
+	 * - --sigmas (e.g. qwen-image-2.1-turbo for Turbo mode)
+	 * - --hires-sigmas (for Turbo highres fix)
+	 * - --model-args (prefix cache settings) */
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_qwen_image_edit_2511_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Qwen Image Edit 2511");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Qwen Image Edit 2511", NULL);
+	append_text_encoder(data, "--llm", TRUE, "Qwen Image Edit 2511");
+	append_llm_vision(data, FALSE, "Qwen Image Edit 2511");
+	append_tokenizer(data);
+	append_input_image_ref(data, TRUE, "Qwen Image Edit 2511");
+	append_flow_shift(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_arg_pair(data->sd_cmd_array, "--model-args", "qwen_image_zero_cond_t=true");
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_sd_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, TRUE);
+	append_base_model(data, "--model", "SD (1.X/2.X/XL)");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_arg_pair(data->sd_cmd_array, "--embd-dir", EMBEDDINGS_PATH);
+	append_vae(data, FALSE, "SD (1.X/2.X/XL)", NULL);
+
+	warn_adetailer_without_input_image(data);
+
+	if (has_input_image(data)) {
+		if (is_selected_value(data->cnet_filename)) {
+			append_arg_path(data->sd_cmd_array, "--control-net", CONTROLNET_PATH, data->cnet_filename);
+			append_arg_pair(data->sd_cmd_array, "--control-image", data->img2img_file_path);
+			append_arg(data->sd_cmd_array, "--control-strength");
+			g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->cnet_strength_value));
+		} else {
+			append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
+			append_arg(data->sd_cmd_array, "--strength");
+			g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
+			append_adetailer_or_inpaint(data);
+		}
+	}
+
+	append_hires_and_upscaler(data);
+
+	if (data->taesd_enabled) {
+		char *taesd_path = g_strdup_printf("%s/taesd_decoder.safetensors", VAES_PATH);
+		if (check_file_exists(taesd_path, 0) == 1) {
+			append_arg_pair(data->sd_cmd_array, "--taesd", taesd_path);
+		} else {
+			g_printerr("Error loading file '%s'. The file must be located in this exact path and have the correct name.\n", taesd_path);
+		}
+		g_free(taesd_path);
+	}
+
+	append_common_generation_args(data, TRUE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_sd3_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--model", "SD 3.X");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, FALSE, "SD 3.X", NULL);
+
+	gboolean has_any_separate_te = is_selected_value(data->clip_l_filename) ||
+		is_selected_value(data->clip_g_filename) ||
+		is_selected_value(data->text_enc_filename);
+
+	append_clip_l(data, has_any_separate_te, "SD 3.X");
+	append_clip_g(data, has_any_separate_te, "SD 3.X");
+	append_text_encoder(data, "--t5xxl", has_any_separate_te, "SD 3.X");
+	append_tokenizer(data);
+	append_input_image_init(data);
+	append_flow_shift(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+static void build_z_image_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "Z-Image");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "Z-Image", "not needed for pixel-space Z-Image L2P");
+	append_text_encoder(data, "--llm", TRUE, "Z-Image");
+	append_tokenizer(data);
+	append_input_image_init(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	// TODO: add the --type bf16 flag (pixel-space Z-Image L2P variant uses it).
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
+gboolean gen_sd_string(GenerationSnapshotData *data)
+{
+	if (data == NULL || data->sd_cmd_array == NULL) {
+		g_printerr("[E] Invalid generation data passed to gen_sd_string.\n");
+		return FALSE;
+	}
+
+	g_ptr_array_set_size(data->sd_cmd_array, 0);
+	g_clear_pointer(&data->output_path, g_free);
+
+	switch (data->checkpoint_family_index) {
+		case MODEL_FAMILY_ANIMA:
+			build_anima_cmd(data);
+			break;
+		case MODEL_FAMILY_CHROMA:
+			build_chroma_cmd(data);
+			break;
+		case MODEL_FAMILY_FLUX1:
+			build_flux1_cmd(data);
+			break;
+		case MODEL_FAMILY_FLUX2:
+			build_flux2_cmd(data);
+			break;
+		case MODEL_FAMILY_FLUX3:
+			build_flux3_cmd(data);
+			break;
+		case MODEL_FAMILY_KREA2:
+			build_krea2_cmd(data);
+			break;
+		case MODEL_FAMILY_QWEN_IMAGE_2_1:
+			build_qwen2_1_cmd(data);
+			break;
+		case MODEL_FAMILY_QWEN_IMAGE_EDIT_2511:
+			build_qwen_image_edit_2511_cmd(data);
+			break;
+		case MODEL_FAMILY_SD:
+			build_sd_cmd(data);
+			break;
+		case MODEL_FAMILY_SD3:
+			build_sd3_cmd(data);
+			break;
+		case MODEL_FAMILY_Z_IMAGE:
+			build_z_image_cmd(data);
+			break;
+		default:
+			g_printerr("[WIP] Model family index %d is not implemented yet.\n", data->checkpoint_family_index);
+			return FALSE;
+	}
+
+	if (data->sd_cmd_array->len == 0) {
+		g_printerr("[WIP] Command builder produced no arguments for model family index %d.\n", data->checkpoint_family_index);
+		return FALSE;
+	}
 
 	g_ptr_array_add(data->sd_cmd_array, NULL);
 
@@ -341,4 +697,6 @@ void gen_sd_string(GenerationSnapshotData *data)
 		g_print("Executing: %s\n", final_cmd);
 		g_free(final_cmd);
 	}
+
+	return TRUE;
 }

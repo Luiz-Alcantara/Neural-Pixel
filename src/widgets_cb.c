@@ -674,6 +674,9 @@ void reset_default_btn_cb (GtkWidget* btn, gpointer user_data)
 
 	GtkWidget *checkpoint_dd = data->checkpoint_dd;
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(checkpoint_dd), DEFAULT_MODELS);
+
+	GtkWidget *checkpoint_family_dd = data->checkpoint_family_dd;
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(checkpoint_family_dd), DEFAULT_CHECKPOINT_FAMILY);
 	
 	GtkWidget *detector_dd = data->detector_dd;
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(detector_dd), DEFAULT_MODELS);
@@ -787,9 +790,6 @@ void reset_default_btn_cb (GtkWidget* btn, gpointer user_data)
 	
 	GtkWidget *inpaint_check = data->inpaint_check;
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(inpaint_check), DISABLED_OPT == 1 ? TRUE : FALSE);
-	
-	GtkWidget *sd_based_check = data->sd_based_check;
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(sd_based_check), ENABLED_OPT == 1 ? TRUE : FALSE);
 	
 	GtkWidget *llm_check = data->llm_check;
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(llm_check), DISABLED_OPT == 1 ? TRUE : FALSE);

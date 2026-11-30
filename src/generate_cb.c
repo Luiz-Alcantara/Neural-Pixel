@@ -439,18 +439,24 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 	const char *icon_n = gtk_button_get_icon_name(GTK_BUTTON(data->preview_image_toggle_visibility_btn));
 	gboolean is_preview_enabled = g_strcmp0(icon_n, "view-conceal-symbolic") == 0 ? FALSE : TRUE;
 
-	char *result_img_path;
+	char *result_img_path = NULL;
 	
-	if (data->batch_count_value > 1) {
-		size_t result_img_len = strlen(data->output_path);
-		char *bn = g_strndup(data->output_path, result_img_len - 9);
-		result_img_path = g_strdup_printf("%s_%02d.png", bn, data->batch_count_value - 1);
-		g_free(bn);
-	} else {
-		result_img_path = g_strdup(data->output_path);
+	if (data->output_path != NULL) {
+		if (data->batch_count_value > 1) {
+			size_t result_img_len = strlen(data->output_path);
+			if (result_img_len > 9) {
+				char *bn = g_strndup(data->output_path, result_img_len - 9);
+				result_img_path = g_strdup_printf("%s_%02d.png", bn, data->batch_count_value - 1);
+				g_free(bn);
+			} else {
+				result_img_path = g_strdup(data->output_path);
+			}
+		} else {
+			result_img_path = g_strdup(data->output_path);
+		}
 	}
 	
-	if (check_file_exists(result_img_path, 0) == 1) {
+	if (result_img_path != NULL && check_file_exists(result_img_path, 0) == 1) {
 		get_png_files(data->preview_image_files);
 		
 		set_current_image_index(result_img_path + 2,
@@ -549,7 +555,10 @@ static void start_generation(gpointer user_data)
 	gtk_label_set_text(GTK_LABEL(data->generation_label), "Loading Files...");
 	gtk_widget_set_sensitive(GTK_WIDGET(data->halt_btn), TRUE);
 
-	gen_sd_string(data);
+	if (!gen_sd_string(data)) {
+		on_subprocess_end(NULL, NULL, user_data);
+		return;
+	}
 
 	GSubprocessFlags sd_flags = G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE;
 	GError *error = NULL;
@@ -557,7 +566,7 @@ static void start_generation(gpointer user_data)
 	GSubprocess* sd_process = g_subprocess_newv((const gchar * const *)data->sd_cmd_array->pdata, sd_flags, &error);
 
 	if (sd_process == NULL) {
-		g_print("Error spawning process: %s\n", error->message);
+		g_print("Error spawning process: %s\n", error ? error->message : "Unknown error");
 		g_clear_error(&error);
 		
 		show_simple_message(data->win,
@@ -657,7 +666,6 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->llm_mode_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->llm_check));
 	snapshot_data->mmap_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->mmap_check));
 	snapshot_data->qwen_zero_cond_t_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->qwen_zero_cond_t_check));
-	snapshot_data->sd_based_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->sd_based_check));
 	snapshot_data->taesd_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->taesd_check));
 	snapshot_data->update_cache_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->update_cache_check));
 	snapshot_data->verbose_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->verbose_check));
@@ -695,6 +703,8 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->checkpoint_dd = data->checkpoint_dd;
 
 	snapshot_data->checkpoint_filename = ckpt_str;
+
+	snapshot_data->checkpoint_family_index = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(data->checkpoint_family_dd));
 
 	snapshot_data->detector_filename = get_dd_selected_strdup(GTK_DROP_DOWN(data->detector_dd), "None");
 
