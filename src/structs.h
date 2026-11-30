@@ -344,6 +344,15 @@ typedef struct {
 } NumStrData;
 
 typedef struct {
+	gchar *keyword;
+	GString *content;
+} PNGTextEntry;
+
+typedef struct {
+	GPtrArray *md_entries;
+} PNGMDData;
+
+typedef struct {
 	gint *current_image_index;
 	GPtrArray *image_files;
 	GString *img_index_string;

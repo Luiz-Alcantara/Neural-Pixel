@@ -3,6 +3,7 @@
 #include "constants.h"
 #include "cmd_generator.h"
 #include "file_utils.h"
+#include "png_utils.h"
 #include "structs.h"
 #include "str_utils.h"
 #include "toast_notification.h"
@@ -429,6 +430,56 @@ static void show_progress(GObject* stream_obj, GAsyncResult* res, gpointer user_
 	}
 }
 
+static void replace_output_metadata(char *result_img_path, GenerationSnapshotData *data)
+{
+	PNGMDData *md = png_metadata_new();
+
+	const char *pos_adapters = data->positive_adapters ? data->positive_adapters : "";
+	const char *neg_prompt = data->negative_prompt ? data->negative_prompt : "";
+	const char *neg_adapters = data->negative_adapters ? data->negative_adapters : "";
+
+	char *pp = g_strdup_printf("%s%s", data->positive_prompt, pos_adapters);
+	char *np = g_strdup_printf("%s%s", neg_prompt, neg_adapters);
+
+	png_metadata_add(md, "Pos-Prompt",	pp);
+	png_metadata_add(md, "Neg-Prompt",	np);
+	png_metadata_add(md, "Checkpoint",	g_strdup(data->checkpoint_filename));
+	png_metadata_add(md, "Clip-l",		g_strdup(data->clip_l_filename));
+	png_metadata_add(md, "Clip-g",		g_strdup(data->clip_g_filename));
+	png_metadata_add(md, "CNet",		g_strdup(data->cnet_filename));
+	png_metadata_add(md, "LLM-Vision",	g_strdup(data->llm_vision_filename));
+	png_metadata_add(md, "Text-Enc",	g_strdup(data->text_enc_filename));
+	png_metadata_add(md, "Tokenizer",	g_strdup(data->tokenizer_filename));
+	png_metadata_add(md, "Upscaler",	g_strdup(data->upscaler_filename));
+	png_metadata_add(md, "VAE",		g_strdup(data->vae_filename));
+
+	png_metadata_add(md, "CFG-Scale",	ascii_format_double("%.1f", data->cfg_scale_value));
+	png_metadata_add(md, "CNet-Str",	ascii_format_double("%.2f", data->cnet_strength_value));
+	png_metadata_add(md, "Denoise-Str",	ascii_format_double("%.2f", data->denoise_strength_value));
+	png_metadata_add(md, "Flow-Shift",	ascii_format_double("%.1f", data->flow_shift_value));
+	png_metadata_add(md, "Hires-Denoise",	ascii_format_double("%.2f", data->hires_denoise_value));
+	png_metadata_add(md, "Hires-Scale",	ascii_format_double("%.2f", data->hires_scale_value));
+
+	png_metadata_add(md, "Model-Family",	g_strdup(LIST_MODEL_FAMILIES[data->checkpoint_family_index]));
+	png_metadata_add(md, "Batch-Count",	g_strdup_printf("%d", data->batch_count_value));
+	png_metadata_add(md, "Clip-Skip",	g_strdup_printf("%d", data->clip_skip_value));
+	png_metadata_add(md, "Height",		g_strdup(LIST_RESOLUTIONS_STR[data->height_index]));
+	png_metadata_add(md, "Hires-Steps",	g_strdup_printf("%d", data->hires_steps_value));
+	png_metadata_add(md, "Hires-Upscaler",	g_strdup(LIST_HIRES_UPSCALERS[data->hires_upscaler_index]));
+	png_metadata_add(md, "Sampler",		g_strdup(LIST_SAMPLES[data->sampler_index]));
+	png_metadata_add(md, "Scheduler",	g_strdup(LIST_SCHEDULES[data->scheduler_index]));
+	png_metadata_add(md, "Steps",		g_strdup_printf("%d", data->step_count_value));
+	png_metadata_add(md, "Seed",		g_strdup_printf("%lld", data->seed_value));
+	png_metadata_add(md, "Width",		g_strdup(LIST_RESOLUTIONS_STR[data->width_index]));
+
+	GError *error = NULL;
+	if (!png_metadata_save(result_img_path, md, &error)) {
+		g_warning("Failed to save PNG metadata: %s", error->message);
+		g_clear_error(&error);
+	}
+	png_metadata_free(md);
+}
+
 static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointer user_data)
 {
 	GenerationSnapshotData *data = user_data;
@@ -457,6 +508,7 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 	}
 	
 	if (result_img_path != NULL && check_file_exists(result_img_path, 0) == 1) {
+		replace_output_metadata(result_img_path, data);
 		get_png_files(data->preview_image_files);
 		
 		set_current_image_index(result_img_path + 2,

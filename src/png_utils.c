@@ -1,3 +1,4 @@
+#include <glib.h>
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <png.h>
@@ -7,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 #include "constants.h"
 #include "file_utils.h"
 #include "png_utils.h"
@@ -38,6 +40,229 @@ typedef struct {
 	GtkWidget *win;
 } OpenImg2ImgDialogContext;
 #endif
+
+
+static void png_text_entry_free(gpointer data)
+{
+	PNGTextEntry *entry = data;
+	if (entry != NULL) {
+		g_free(entry->keyword);
+		if (entry->content != NULL) g_string_free(entry->content, TRUE);
+		g_free(entry);
+	}
+}
+
+PNGMDData *png_metadata_new(void)
+{
+	PNGMDData *meta = g_new0(PNGMDData, 1);
+	meta->md_entries = g_ptr_array_new_with_free_func(png_text_entry_free);
+	return meta;
+}
+
+void png_metadata_free(PNGMDData *meta)
+{
+	if (meta != NULL) {
+		g_ptr_array_free(meta->md_entries, TRUE);
+		g_free(meta);
+	}
+}
+
+static void png_metadata_add_len(PNGMDData *meta, const gchar *keyword, gchar *content, gsize content_len)
+{
+	g_return_if_fail(meta != NULL);
+	g_return_if_fail(keyword != NULL);
+	g_return_if_fail(content != NULL);
+
+	gsize key_len = strlen(keyword);
+	g_return_if_fail(key_len >= 1 && key_len <= 79);
+
+	for (guint i = 0; i < meta->md_entries->len; i++) {
+		PNGTextEntry *existing = g_ptr_array_index(meta->md_entries, i);
+		if (g_strcmp0(existing->keyword, keyword) == 0) {
+			g_string_truncate(existing->content, 0);
+			g_string_append_len(existing->content, content, (gssize)content_len);
+			return;
+		}
+	}
+
+	PNGTextEntry *entry = g_new(PNGTextEntry, 1);
+	entry->keyword = g_strdup(keyword);
+	entry->content = g_string_new_len(content, (gssize)content_len);
+	g_ptr_array_add(meta->md_entries, entry);
+}
+
+void png_metadata_add(PNGMDData *meta, const gchar *keyword, gchar *content)
+{
+	g_return_if_fail(content != NULL);
+	png_metadata_add_len(meta, keyword, content, strlen(content));
+	if (content) g_free(content);
+}
+
+void png_metadata_add_gstring(PNGMDData *meta, const gchar *keyword, GString *content)
+{
+	g_return_if_fail(content != NULL);
+	png_metadata_add_len(meta, keyword, content->str, content->len);
+	if (content) g_string_free(content, TRUE);
+}
+
+static gboolean is_preserved_chunk(const gchar *chunk_type)
+{
+	if (((guint8)chunk_type[0] & 0x20) == 0) {
+		return TRUE;
+	}
+
+	static const gchar * const allowed_ancillary[] = {
+		"tRNS", "gAMA", "cHRM", "sRGB", "iCCP",
+		"sBIT", "bKGD", "pHYs", "cICP", "mDCV", "cLLI"
+	};
+
+	for (gsize i = 0; i < G_N_ELEMENTS(allowed_ancillary); i++) {
+		if (memcmp(chunk_type, allowed_ancillary[i], 4) == 0) return TRUE;
+	}
+
+	return FALSE;
+}
+
+static void append_be32(GByteArray *buf, guint32 val)
+{
+	guint32 be = GUINT32_TO_BE(val);
+	g_byte_array_append(buf, (const guint8 *)&be, sizeof(be));
+}
+
+static void append_text_chunk(GByteArray *buf, const gchar *keyword, const GString *text)
+{
+	gsize key_len = strlen(keyword);
+	gboolean use_itxt = !g_str_is_ascii(text->str);
+	const gchar *chunk_type = use_itxt ? "iTXt" : "tEXt";
+
+	printf("\nSaving '%s': %s\n\n", keyword, text->str);
+
+	GByteArray *payload = g_byte_array_sized_new((guint)(key_len + text->len + 5));
+	g_byte_array_append(payload, (const guint8 *)keyword, (guint)key_len);
+
+	if (use_itxt) {
+		const guint8 itxt_header[5] = { 0, 0, 0, 0, 0 };
+		g_byte_array_append(payload, itxt_header, sizeof(itxt_header));
+	} else {
+		const guint8 nul = 0;
+		g_byte_array_append(payload, &nul, 1);
+	}
+
+	g_byte_array_append(payload, (const guint8 *)text->str, (guint)text->len);
+
+	uLong crc = crc32(0L, Z_NULL, 0);
+	crc = crc32(crc, (const Bytef *)chunk_type, 4);
+	crc = crc32(crc, (const Bytef *)payload->data, (uInt)payload->len);
+
+	append_be32(buf, (guint32)payload->len);
+	g_byte_array_append(buf, (const guint8 *)chunk_type, 4);
+	g_byte_array_append(buf, payload->data, payload->len);
+	append_be32(buf, (guint32)crc);
+
+	g_byte_array_free(payload, TRUE);
+}
+
+gboolean png_metadata_save(const gchar *image_path, const PNGMDData *meta, GError **error)
+{
+	const guint8 png_signature[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+
+	gchar *raw_data = NULL;
+	gsize raw_len = 0;
+	GByteArray *pre_idat = NULL;
+	GByteArray *post_idat = NULL;
+	GByteArray *out = NULL;
+	gboolean ok = FALSE;
+
+	if (!g_file_get_contents(image_path, &raw_data, &raw_len, error)) return FALSE;
+
+	if (raw_len < sizeof(png_signature) || memcmp(raw_data, png_signature, sizeof(png_signature)) != 0) {
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "File is not a valid PNG: %s", image_path);
+		g_free(raw_data);
+		return ok;
+	}
+
+	pre_idat = g_byte_array_new();
+	post_idat = g_byte_array_sized_new((guint)raw_len);
+
+	gsize offset = sizeof(png_signature);
+	gboolean saw_ihdr = FALSE;
+	gboolean saw_iend = FALSE;
+	gboolean in_post_idat = FALSE;
+
+	while (offset < raw_len) {
+		if (raw_len - offset < 12) {
+			g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Truncated PNG chunk in %s", image_path);
+			if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
+			if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+			g_free(raw_data);
+			return ok;
+		}
+
+		guint32 chunk_len_be;
+		memcpy(&chunk_len_be, raw_data + offset, sizeof(chunk_len_be));
+		guint32 chunk_len = GUINT32_FROM_BE(chunk_len_be);
+
+		if ((gsize)chunk_len > raw_len - offset - 12) {
+			g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
+			"Corrupt PNG chunk length in %s", image_path);
+			if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
+			if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+			g_free(raw_data);
+			return ok;
+		}
+
+		gsize total_chunk_size = (gsize)chunk_len + 12;
+		const gchar *chunk_type = raw_data + offset + 4;
+		const guint8 *chunk_bytes = (const guint8 *)(raw_data + offset);
+
+		if (is_preserved_chunk(chunk_type)) {
+			if (!in_post_idat && (memcmp(chunk_type, "IDAT", 4) == 0 || memcmp(chunk_type, "IEND", 4) == 0)) {
+				in_post_idat = TRUE;
+			}
+
+			GByteArray *target = in_post_idat ? post_idat : pre_idat;
+			g_byte_array_append(target, chunk_bytes, (guint)total_chunk_size);
+
+			if (memcmp(chunk_type, "IHDR", 4) == 0) {
+				saw_ihdr = TRUE;
+			} else if (memcmp(chunk_type, "IEND", 4) == 0) {
+				saw_iend = TRUE;
+				break;
+			}
+		}
+		offset += total_chunk_size;
+	}
+
+	if (!saw_ihdr || !saw_iend) {
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
+		"Incomplete PNG (missing IHDR or IEND): %s", image_path);
+		if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
+		if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+		g_free(raw_data);
+		return ok;
+	}
+
+	out = g_byte_array_sized_new((guint)(raw_len + 1024));
+	g_byte_array_append(out, png_signature, sizeof(png_signature));
+	g_byte_array_append(out, pre_idat->data, pre_idat->len);
+
+	if (meta != NULL) {
+		for (guint i = 0; i < meta->md_entries->len; i++) {
+			const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
+			append_text_chunk(out, entry->keyword, entry->content);
+		}
+	}
+
+	g_byte_array_append(out, post_idat->data, post_idat->len);
+
+	ok = g_file_set_contents(image_path, (const gchar *)out->data, (gssize)out->len, error);
+	
+	if (out != NULL) g_byte_array_free(out, TRUE);
+	if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
+	if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+	g_free(raw_data);
+	return ok;
+}
 
 int get_png_dimensions(const char *filename, uint32_t *w, uint32_t *h)
 {
