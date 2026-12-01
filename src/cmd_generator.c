@@ -521,10 +521,10 @@ static void build_qwen2_1_cmd(GenerationSnapshotData *data)
 	append_input_image_ref(data, FALSE, "Qwen Image 2.1");
 	append_hires_and_upscaler(data);
 	append_common_generation_args(data, FALSE);
-	/* Missing widgets/parameters in structs.h:
-	 * - --sigmas (e.g. qwen-image-2.1-turbo for Turbo mode)
-	 * - --hires-sigmas (for Turbo highres fix)
-	 * - --model-args (prefix cache settings) */
+	if (data->qwen_2_turbo_sigma_preset_enabled) {
+		append_arg_pair(data->sd_cmd_array, "--sigmas", "qwen-image-2.1-turbo");
+	}
+	// TODO: add prefix cache settings for this.
 	append_prompts(data);
 	append_backend_args(data);
 	append_output_path(data);

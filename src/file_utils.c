@@ -131,6 +131,7 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "verbose_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "chroma_dit_mask_bool=%d\n", ENABLED_OPT);
 			fprintf(cf, "qwen_zero_cond_t_bool=%d\n", DISABLED_OPT);
+			fprintf(cf, "qwen_2_turbo_sigma_preset_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "model_runtime_backend_index=%d\n", DEFAULT_BACKEND);
 			fprintf(cf, "model_param_backend_index=%d\n", DEFAULT_BACKEND);
 			fprintf(cf, "te_runtime_backend_index=%d\n", DEFAULT_BACKEND);

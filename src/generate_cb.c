@@ -430,7 +430,7 @@ static void show_progress(GObject* stream_obj, GAsyncResult* res, gpointer user_
 	}
 }
 
-static void replace_output_metadata(char *result_img_path, GenerationSnapshotData *data)
+static void replace_output_metadata(char *result_img_path, GenerationSnapshotData *data, gint64 seed)
 {
 	PNGMDData *md = png_metadata_new();
 
@@ -441,36 +441,36 @@ static void replace_output_metadata(char *result_img_path, GenerationSnapshotDat
 	char *pp = g_strdup_printf("%s%s", data->positive_prompt, pos_adapters);
 	char *np = g_strdup_printf("%s%s", neg_prompt, neg_adapters);
 
-	png_metadata_add(md, "NP-Pos-Prompt",	pp);
-	png_metadata_add(md, "NP-Neg-Prompt",	np);
-	png_metadata_add(md, "NP-Checkpoint",	g_strdup(data->checkpoint_filename));
+	png_metadata_add(md, "NP-Pos-Prompt",		pp);
+	png_metadata_add(md, "NP-Neg-Prompt",		np);
+	png_metadata_add(md, "NP-Checkpoint",		g_strdup(data->checkpoint_filename));
 	png_metadata_add(md, "NP-Clip-l",		g_strdup(data->clip_l_filename));
 	png_metadata_add(md, "NP-Clip-g",		g_strdup(data->clip_g_filename));
-	png_metadata_add(md, "NP-CNet",		g_strdup(data->cnet_filename));
-	png_metadata_add(md, "NP-LLM-Vision",	g_strdup(data->llm_vision_filename));
-	png_metadata_add(md, "NP-Text-Enc",	g_strdup(data->text_enc_filename));
-	png_metadata_add(md, "NP-Tokenizer",	g_strdup(data->tokenizer_filename));
-	png_metadata_add(md, "NP-Upscaler",	g_strdup(data->upscaler_filename));
-	png_metadata_add(md, "NP-VAE",		g_strdup(data->vae_filename));
+	png_metadata_add(md, "NP-CNet",			g_strdup(data->cnet_filename));
+	png_metadata_add(md, "NP-LLM-Vision",		g_strdup(data->llm_vision_filename));
+	png_metadata_add(md, "NP-Text-Enc",		g_strdup(data->text_enc_filename));
+	png_metadata_add(md, "NP-Tokenizer",		g_strdup(data->tokenizer_filename));
+	png_metadata_add(md, "NP-Upscaler",		g_strdup(data->upscaler_filename));
+	png_metadata_add(md, "NP-VAE",			g_strdup(data->vae_filename));
 
-	png_metadata_add(md, "NP-CFG-Scale",	ascii_format_double("%.1f", data->cfg_scale_value));
-	png_metadata_add(md, "NP-CNet-Str",	ascii_format_double("%.2f", data->cnet_strength_value));
-	png_metadata_add(md, "NP-Denoise-Str",	ascii_format_double("%.2f", data->denoise_strength_value));
-	png_metadata_add(md, "NP-Flow-Shift",	ascii_format_double("%.1f", data->flow_shift_value));
+	png_metadata_add(md, "NP-CFG-Scale",		ascii_format_double("%.1f", data->cfg_scale_value));
+	png_metadata_add(md, "NP-CNet-Str",		ascii_format_double("%.2f", data->cnet_strength_value));
+	png_metadata_add(md, "NP-Denoise-Str",		ascii_format_double("%.2f", data->denoise_strength_value));
+	png_metadata_add(md, "NP-Flow-Shift",		ascii_format_double("%.1f", data->flow_shift_value));
 	png_metadata_add(md, "NP-Hires-Denoise",	ascii_format_double("%.2f", data->hires_denoise_value));
-	png_metadata_add(md, "NP-Hires-Scale",	ascii_format_double("%.2f", data->hires_scale_value));
+	png_metadata_add(md, "NP-Hires-Scale",		ascii_format_double("%.2f", data->hires_scale_value));
 
-	png_metadata_add(md, "NP-Model-Family",	g_strdup(LIST_MODEL_FAMILIES[data->checkpoint_family_index]));
-	png_metadata_add(md, "NP-Batch-Count",	g_strdup_printf("%d", data->batch_count_value));
-	png_metadata_add(md, "NP-Clip-Skip",	g_strdup_printf("%d", data->clip_skip_value));
-	png_metadata_add(md, "NP-Height",	g_strdup(LIST_RESOLUTIONS_STR[data->height_index]));
-	png_metadata_add(md, "NP-Hires-Steps",	g_strdup_printf("%d", data->hires_steps_value));
+	png_metadata_add(md, "NP-Model-Family",		g_strdup(LIST_MODEL_FAMILIES[data->checkpoint_family_index]));
+	png_metadata_add(md, "NP-Batch-Count",		g_strdup_printf("%d", data->batch_count_value));
+	png_metadata_add(md, "NP-Clip-Skip",		g_strdup_printf("%d", data->clip_skip_value));
+	png_metadata_add(md, "NP-Height",		g_strdup(LIST_RESOLUTIONS_STR[data->height_index]));
+	png_metadata_add(md, "NP-Hires-Steps",		g_strdup_printf("%d", data->hires_steps_value));
 	png_metadata_add(md, "NP-Hires-Upscaler",	g_strdup(LIST_HIRES_UPSCALERS[data->hires_upscaler_index]));
 	png_metadata_add(md, "NP-Sampler",		g_strdup(LIST_SAMPLES[data->sampler_index]));
-	png_metadata_add(md, "NP-Scheduler",	g_strdup(LIST_SCHEDULES[data->scheduler_index]));
+	png_metadata_add(md, "NP-Scheduler",		g_strdup(LIST_SCHEDULES[data->scheduler_index]));
 	png_metadata_add(md, "NP-Steps",		g_strdup_printf("%d", data->step_count_value));
-	png_metadata_add(md, "NP-Seed",		g_strdup_printf("%" G_GINT64_FORMAT, data->seed_value));
-	png_metadata_add(md, "NP-Width",	g_strdup(LIST_RESOLUTIONS_STR[data->width_index]));
+	png_metadata_add(md, "NP-Seed",			g_strdup_printf("%" G_GINT64_FORMAT, seed));
+	png_metadata_add(md, "NP-Width",		g_strdup(LIST_RESOLUTIONS_STR[data->width_index]));
 
 	GError *error = NULL;
 	if (!png_metadata_save(result_img_path, md, &error)) {
@@ -478,6 +478,36 @@ static void replace_output_metadata(char *result_img_path, GenerationSnapshotDat
 		g_clear_error(&error);
 	}
 	png_metadata_free(md);
+}
+
+static char *finalize_output_images(GenerationSnapshotData *data)
+{
+	if (data->output_path == NULL) return NULL;
+	size_t output_path_len = strlen(data->output_path);
+
+	if (data->batch_count_value <= 1) {
+		if (check_file_exists(data->output_path, 0) == 1) {
+			replace_output_metadata(data->output_path, data, data->seed_value);
+		}
+		return g_strdup(data->output_path);
+	}
+
+	if (output_path_len <= 9) return g_strdup(data->output_path);
+
+	size_t base_len = output_path_len - 9;
+	char *base = g_strndup(data->output_path, base_len);
+	char *last = NULL;
+
+	for (int i = 0; i < data->batch_count_value; i++) {
+		g_free(last);
+		last = g_strdup_printf("%s_%02d.png", base, i);
+		if (check_file_exists(last, 0) == 1) {
+			replace_output_metadata(last, data, data->seed_value + i);
+		}
+	}
+
+	g_free(base);
+	return last;
 }
 
 static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointer user_data)
@@ -490,25 +520,9 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 	const char *icon_n = gtk_button_get_icon_name(GTK_BUTTON(data->preview_image_toggle_visibility_btn));
 	gboolean is_preview_enabled = g_strcmp0(icon_n, "view-conceal-symbolic") == 0 ? FALSE : TRUE;
 
-	char *result_img_path = NULL;
-	
-	if (data->output_path != NULL) {
-		if (data->batch_count_value > 1) {
-			size_t result_img_len = strlen(data->output_path);
-			if (result_img_len > 9) {
-				char *bn = g_strndup(data->output_path, result_img_len - 9);
-				result_img_path = g_strdup_printf("%s_%02d.png", bn, data->batch_count_value - 1);
-				g_free(bn);
-			} else {
-				result_img_path = g_strdup(data->output_path);
-			}
-		} else {
-			result_img_path = g_strdup(data->output_path);
-		}
-	}
+	char *result_img_path = finalize_output_images(data);
 	
 	if (result_img_path != NULL && check_file_exists(result_img_path, 0) == 1) {
-		replace_output_metadata(result_img_path, data);
 		get_png_files(data->preview_image_files);
 		
 		set_current_image_index(result_img_path + 2,
@@ -717,6 +731,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->kontext_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->kontext_check));
 	snapshot_data->llm_mode_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->llm_check));
 	snapshot_data->mmap_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->mmap_check));
+	snapshot_data->qwen_2_turbo_sigma_preset_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->qwen_2_turbo_sigma_preset_check));
 	snapshot_data->qwen_zero_cond_t_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->qwen_zero_cond_t_check));
 	snapshot_data->taesd_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->taesd_check));
 	snapshot_data->update_cache_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->update_cache_check));
@@ -799,10 +814,9 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	GtkEditable *seed_entry_editable = gtk_editable_get_delegate(GTK_EDITABLE(data->seed_entry));
 
 	gint64 seed_value;
-	if (!seed_entry_get_value(seed_entry_editable, &seed_value)) {
-		g_printerr ("[E] Seed entry had an invalid value at read time, using default value.\n");
-	}
+	gboolean is_seed_random = seed_entry_get_value(seed_entry_editable, &seed_value);
 	snapshot_data->seed_value = seed_value;
+	snapshot_data->is_seed_random = is_seed_random;
 
 	snapshot_data->clip_skip_value = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(data->clip_skip_spin));
 	snapshot_data->upscale_passes_value = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(data->upscale_passes_spin));

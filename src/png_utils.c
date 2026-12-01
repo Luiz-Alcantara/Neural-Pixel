@@ -135,8 +135,6 @@ static void append_text_chunk(GByteArray *buf, const gchar *keyword, const GStri
 	gboolean use_itxt = !g_str_is_ascii(text->str);
 	const gchar *chunk_type = use_itxt ? "iTXt" : "tEXt";
 
-	printf("\nSaving '%s': %s\n\n", keyword, text->str);
-
 	GByteArray *payload = g_byte_array_sized_new((guint)(key_len + text->len + 5));
 	g_byte_array_append(payload, (const guint8 *)keyword, (guint)key_len);
 
@@ -459,6 +457,54 @@ static gboolean parse_double_value(const char *str, double *out_val)
 	return TRUE;
 }
 
+static gboolean parse_int_exact(const char *str, int *out_val)
+{
+	if (!str || !out_val) return FALSE;
+
+	char *endptr = NULL;
+	errno = 0;
+	gint64 val = g_ascii_strtoll(str, &endptr, 10);
+	if (endptr == str || errno == ERANGE || val < INT_MIN || val > INT_MAX) return FALSE;
+
+	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
+	if (*endptr != '\0') return FALSE;
+
+	*out_val = (int)val;
+	return TRUE;
+}
+
+static gboolean parse_int64_exact(const char *str, gint64 *out_val)
+{
+	if (!str || !out_val) return FALSE;
+
+	char *endptr = NULL;
+	errno = 0;
+	gint64 val = g_ascii_strtoll(str, &endptr, 10);
+	if (endptr == str || errno == ERANGE) return FALSE;
+
+	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
+	if (*endptr != '\0') return FALSE;
+
+	*out_val = val;
+	return TRUE;
+}
+
+static gboolean parse_double_exact(const char *str, double *out_val)
+{
+	if (!str || !out_val) return FALSE;
+
+	char *endptr = NULL;
+	errno = 0;
+	double val = g_ascii_strtod(str, &endptr);
+	if (endptr == str || errno == ERANGE || !isfinite(val)) return FALSE;
+
+	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
+	if (*endptr != '\0') return FALSE;
+
+	*out_val = val;
+	return TRUE;
+}
+
 static void append_formatted_double(GString *dst, const char *label, const char *fmt, double value)
 {
 	char num_buf[G_ASCII_DTOSTR_BUF_SIZE];
@@ -466,21 +512,29 @@ static void append_formatted_double(GString *dst, const char *label, const char 
 	g_string_append_printf(dst, "%s: %s\n", label, num_buf);
 }
 
-static void set_dropdown_from_const_list(GtkWidget *dd, const char *const *list, const char *value)
+static gboolean set_dropdown_from_const_list(GtkWidget *dd, const char *const *list, const char *value)
 {
-	if (!dd || !list || !value) return;
+	if (!dd || !list || !value) return FALSE;
 	int idx = check_list_contains_item(list, value);
-	if (idx >= 0) gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), (guint)idx);
+	if (idx >= 0 && list[idx] != NULL && strcmp(list[idx], value) == 0) {
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), (guint)idx);
+		return TRUE;
+	}
+	return FALSE;
 }
 
-static void set_dropdown_from_gtk_list(GtkWidget *dd, const char *value)
+static gboolean set_dropdown_from_gtk_list(GtkWidget *dd, const char *value)
 {
-	if (!dd || !value) return;
+	if (!dd || !value) return FALSE;
 	GListModel *model = gtk_drop_down_get_model(GTK_DROP_DOWN(dd));
 	if (GTK_IS_STRING_LIST(model)) {
 		int idx = check_gtk_list_contains_item(GTK_STRING_LIST(model), value);
-		if (idx >= 0) gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), (guint)idx);
+		if (idx >= 0) {
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), (guint)idx);
+			return TRUE;
+		}
 	}
+	return FALSE;
 }
 
 static void set_clipboard_text_safe(GtkWidget *win, const char *text)
@@ -492,7 +546,80 @@ static void set_clipboard_text_safe(GtkWidget *win, const char *text)
 	}
 }
 
-static GString *read_png_text_chunks(const char *path, const char **err_msg)
+static void png_metadata_append_chunk(PNGMDData *meta, const gchar *keyword, const gchar *content, gsize content_len)
+{
+	if (!meta || !meta->md_entries) return;
+
+	const gchar *safe_key = keyword ? keyword : "";
+	const gchar *safe_val = content ? content : "";
+
+	if (content_len > (gsize)G_MAXSSIZE) {
+		content_len = (gsize)G_MAXSSIZE;
+	}
+
+	PNGTextEntry *entry = g_new(PNGTextEntry, 1);
+	if (g_utf8_validate(safe_key, -1, NULL)) {
+		entry->keyword = g_strdup(safe_key);
+	} else {
+		entry->keyword = g_utf8_make_valid(safe_key, -1);
+	}
+
+	if (g_utf8_validate(safe_val, (gssize)content_len, NULL)) {
+		entry->content = g_string_new_len(safe_val, (gssize)content_len);
+	} else {
+		gchar *valid = g_utf8_make_valid(safe_val, (gssize)content_len);
+		entry->content = g_string_new(valid);
+		g_free(valid);
+	}
+
+	g_ptr_array_add(meta->md_entries, entry);
+}
+
+static gboolean has_np_metadata(const PNGMDData *meta)
+{
+	if (!meta || !meta->md_entries) return FALSE;
+
+	for (guint i = 0; i < meta->md_entries->len; i++) {
+		const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
+		if (entry && entry->keyword && g_str_has_prefix(entry->keyword, "NP-")) {
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+static const char *png_metadata_get(const PNGMDData *meta, const gchar *keyword)
+{
+	if (!meta || !meta->md_entries || !keyword) return NULL;
+
+	for (guint i = 0; i < meta->md_entries->len; i++) {
+		const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
+		if (entry && entry->content && g_strcmp0(entry->keyword, keyword) == 0) {
+			return entry->content->str;
+		}
+	}
+
+	return NULL;
+}
+
+static GString *png_metadata_to_legacy_string(const PNGMDData *meta)
+{
+	GString *raw = g_string_new(NULL);
+	if (!meta || !meta->md_entries) return raw;
+
+	for (guint i = 0; i < meta->md_entries->len; i++) {
+		const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
+		if (!entry) continue;
+		const char *key = entry->keyword ? entry->keyword : "";
+		const char *val = (entry->content && entry->content->str) ? entry->content->str : "";
+		g_string_append_printf(raw, "%s %s\n", key, val);
+	}
+
+	return raw;
+}
+
+static PNGMDData *read_png_text_chunks(const char *path, const char **err_msg)
 {
 	FILE *fp = g_fopen(path, "rb");
 	if (!fp) {
@@ -533,51 +660,266 @@ static GString *read_png_text_chunks(const char *path, const char **err_msg)
 	int num_text = 0;
 	png_get_text(png, info, &text, &num_text);
 
-	GString *raw = g_string_new(NULL);
+	PNGMDData *md = png_metadata_new();
 	if (text != NULL && num_text > 0) {
 		for (int i = 0; i < num_text; i++) {
 			const char *key = text[i].key ? text[i].key : "";
 			const char *val = text[i].text ? text[i].text : "";
-			g_string_append_printf(raw, "%s %s\n", key, val);
+			gsize val_len = 0;
+			if (text[i].text != NULL) {
+				if (text[i].compression == PNG_ITXT_COMPRESSION_NONE ||
+				    text[i].compression == PNG_ITXT_COMPRESSION_zTXt) {
+					val_len = text[i].itxt_length;
+				} else {
+					val_len = text[i].text_length;
+				}
+				if (val_len == 0 && val[0] != '\0') {
+					val_len = strlen(val);
+				}
+			}
+			png_metadata_append_chunk(md, key, val, val_len);
 		}
 	}
 
 	png_destroy_read_struct(&png, &info, NULL);
 	fclose(fp);
 
-	if (!g_utf8_validate(raw->str, (gssize)raw->len, NULL)) {
-		gchar *valid = g_utf8_make_valid(raw->str, (gssize)raw->len);
-		g_string_assign(raw, valid);
-		g_free(valid);
-	}
-
-	return raw;
+	return md;
 }
 
-static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGData *data)
+static void apply_np_gtk_dd(const PNGMDData *md, const char *key, const char *copy_label,
+	GtkWidget *dd, gboolean skip_none_in_copy, gboolean set_widgets, gboolean copy_all,
+	GString *l2, int *n_loaded)
 {
-	if (!path || !data) return;
+	const char *val = png_metadata_get(md, key);
+	if (!val || val[0] == '\0') return;
 
+	if (set_widgets) {
+		if (set_dropdown_from_gtk_list(dd, val)) {
+			(*n_loaded)++;
+		} else if (dd != NULL) {
+			fprintf(stderr, "Failed to find '%s' for %s.\n", val, key);
+		}
+	} else if (copy_all) {
+		if (!skip_none_in_copy || g_strcmp0(val, OPTIONAL_ITEMS) != 0) {
+			g_string_append_printf(l2, "%s: %s\n", copy_label, val);
+		}
+	}
+}
+
+static void apply_np_const_dd(const PNGMDData *md, const char *key, const char *copy_label,
+	GtkWidget *dd, const char *const *list, gboolean skip_disabled_in_copy,
+	gboolean set_widgets, gboolean copy_all, GString *l2, int *n_loaded)
+{
+	const char *val = png_metadata_get(md, key);
+	if (!val || val[0] == '\0') return;
+
+	if (set_widgets) {
+		if (set_dropdown_from_const_list(dd, list, val)) {
+			(*n_loaded)++;
+		} else if (dd != NULL) {
+			fprintf(stderr, "Failed to parse %s value '%s'.\n", key, val);
+		}
+	} else if (copy_all) {
+		if (!skip_disabled_in_copy || g_strcmp0(val, "Disabled") != 0) {
+			g_string_append_printf(l2, "%s: %s\n", copy_label, val);
+		}
+	}
+}
+
+static void apply_np_int_spin(const PNGMDData *md, const char *key, const char *copy_label,
+	GtkWidget *spin, gboolean include_in_copy, gboolean set_widgets, gboolean copy_all,
+	GString *l2, int *n_loaded)
+{
+	const char *val = png_metadata_get(md, key);
+	if (!val || val[0] == '\0') return;
+
+	int int_val = 0;
+	if (!parse_int_exact(val, &int_val) || int_val < 0) {
+		fprintf(stderr, "Failed to parse %s data.\n", key);
+		return;
+	}
+
+	if (set_widgets && spin) {
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), int_val);
+		(*n_loaded)++;
+	} else if (copy_all && include_in_copy) {
+		g_string_append_printf(l2, "%s: %d\n", copy_label, int_val);
+	}
+}
+
+static void apply_np_double_spin(const PNGMDData *md, const char *key, const char *copy_label,
+	const char *fmt, GtkWidget *spin, gboolean include_in_copy, gboolean skip_nonpositive_in_copy,
+	gboolean set_widgets, gboolean copy_all, GString *l2, int *n_loaded)
+{
+	const char *val = png_metadata_get(md, key);
+	if (!val || val[0] == '\0') return;
+
+	double dbl_val = 0.0;
+	if (!parse_double_exact(val, &dbl_val) || dbl_val < 0.0) {
+		fprintf(stderr, "Failed to parse %s data.\n", key);
+		return;
+	}
+
+	if (set_widgets && spin) {
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), dbl_val);
+		(*n_loaded)++;
+	} else if (copy_all && include_in_copy && (!skip_nonpositive_in_copy || dbl_val > 0.0)) {
+		append_formatted_double(l2, copy_label, fmt, dbl_val);
+	}
+}
+
+static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadPNGData *data,GString *l2, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
+{
 	gboolean set_widgets = (copy_info == METADATA_TASK_LOAD_WIDGETS);
 	gboolean copy_all = (copy_info == METADATA_TASK_COPY_ALL);
 	gboolean copy_pp = (copy_info == METADATA_TASK_COPY_POSITIVE || copy_all);
 	gboolean copy_np = (copy_info == METADATA_TASK_COPY_NEGATIVE || copy_all);
 
-	const char *err_msg = NULL;
-	GString *l1 = read_png_text_chunks(path, &err_msg);
-	if (!l1) {
-		if (data->win) {
-			show_simple_message(data->win, "Error loading PNG info", (char *)(err_msg ? err_msg : "Failed to read PNG metadata"), 1);
+	const char *pos_prompt = png_metadata_get(md, "NP-Pos-Prompt");
+	const char *neg_prompt = png_metadata_get(md, "NP-Neg-Prompt");
+
+	if (set_widgets && (pos_prompt != NULL || neg_prompt != NULL)) {
+		if (data->box_model_adapters_cards) {
+			clear_adapter_cards(data->box_model_adapters_cards);
 		}
-		return;
+		if (data->lora_dd) {
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(data->lora_dd), 0);
+		}
+		if (data->embedding_dd) {
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(data->embedding_dd), 0);
+		}
 	}
 
-	GString *l2 = g_string_new(NULL);
+	if ((set_widgets || copy_pp) && pos_prompt != NULL) {
+		if (set_widgets && data->pos_tb) {
+			GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
+			char *p2 = extract_adapters_from_prompt(adapters_box,
+				data->lora_dd, ADAPTER_LORA, POSITIVE_EMBEDDING, pos_prompt);
+			char *pprompt = extract_adapters_from_prompt(adapters_box,
+				data->embedding_dd, ADAPTER_EMBEDDING, POSITIVE_EMBEDDING, p2 ? p2 : pos_prompt);
+			gtk_text_buffer_set_text(data->pos_tb, pprompt ? pprompt : "", -1);
+			(*n_loaded)++;
+			g_free(p2);
+			g_free(pprompt);
+		} else if (copy_all) {
+			if (pos_prompt[0] != '\0') {
+				g_string_append_printf(l2, "Prompt: %s\n", pos_prompt);
+			}
+		} else if (copy_pp && pos_prompt[0] != '\0') {
+			set_clipboard_text_safe(data->win, pos_prompt);
+			*copied_pp = TRUE;
+		}
+	}
+
+	if ((set_widgets || copy_np) && neg_prompt != NULL) {
+		if (set_widgets && data->neg_tb) {
+			GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
+			char *nprompt = extract_adapters_from_prompt(adapters_box,
+				data->embedding_dd, ADAPTER_EMBEDDING, NEGATIVE_EMBEDDING, neg_prompt);
+			gtk_text_buffer_set_text(data->neg_tb, nprompt ? nprompt : "", -1);
+			(*n_loaded)++;
+			g_free(nprompt);
+		} else if (copy_all) {
+			if (neg_prompt[0] != '\0') {
+				g_string_append_printf(l2, "Negative Prompt: %s\n", neg_prompt);
+			}
+		} else if (copy_np && neg_prompt[0] != '\0') {
+			set_clipboard_text_safe(data->win, neg_prompt);
+			*copied_np = TRUE;
+		}
+	}
+
+	if (!set_widgets && !copy_all) return;
+
+	const char *cnet_val = png_metadata_get(md, "NP-CNet");
+	const char *hires_upscaler_val = png_metadata_get(md, "NP-Hires-Upscaler");
+	gboolean has_cnet = (cnet_val != NULL && cnet_val[0] != '\0' && g_strcmp0(cnet_val, OPTIONAL_ITEMS) != 0);
+	gboolean has_hires = (hires_upscaler_val != NULL && hires_upscaler_val[0] != '\0' && g_strcmp0(hires_upscaler_val, "Disabled") != 0);
+
+	apply_np_gtk_dd(md, "NP-Checkpoint", "Checkpoint", data->checkpoint_dd, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_const_dd(md, "NP-Model-Family", "Model Family", data->checkpoint_family_dd, LIST_MODEL_FAMILIES, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-VAE", "VAE", data->vae_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-CNet", "ControlNet", data->cnet_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Upscaler", "Upscaler", data->upscaler_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Clip-l", "Clip_l", data->clip_l_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Clip-g", "Clip_g", data->clip_g_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Text-Enc", "Text Encoder", data->text_enc_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-LLM-Vision", "LLM Vision", data->llm_vision_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Tokenizer", "Tokenizer", data->tokenizer_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+
+	apply_np_int_spin(md, "NP-Steps", "Steps", data->steps_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_int_spin(md, "NP-Batch-Count", "Batch count", data->batch_count_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-CFG-Scale", "CFG scale", "%.1f", data->cfg_spin, TRUE, FALSE, set_widgets, copy_all, l2, n_loaded);
+
+	const char *seed_val_str = png_metadata_get(md, "NP-Seed");
+	if (seed_val_str != NULL && seed_val_str[0] != '\0') {
+		gint64 seed_val = -1;
+		if (parse_int64_exact(seed_val_str, &seed_val) && seed_val >= -1) {
+			if (set_widgets && data->seed_entry) {
+				char seed_str[32];
+				g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
+				gtk_editable_set_text(GTK_EDITABLE(data->seed_entry), seed_str);
+				(*n_loaded)++;
+			} else if (copy_all) {
+				g_string_append_printf(l2, "Seed: %" G_GINT64_FORMAT "\n", seed_val);
+			}
+		} else {
+			fprintf(stderr, "Failed to parse NP-Seed data.\n");
+		}
+	}
+
+	const char *width_val = png_metadata_get(md, "NP-Width");
+	const char *height_val = png_metadata_get(md, "NP-Height");
+	if (set_widgets) {
+		if (width_val != NULL && width_val[0] != '\0') {
+			if (set_dropdown_from_const_list(data->width_dd, LIST_RESOLUTIONS_STR, width_val)) {
+				(*n_loaded)++;
+			} else if (data->width_dd != NULL) {
+				fprintf(stderr, "Failed to parse NP-Width value '%s'.\n", width_val);
+			}
+		}
+		if (height_val != NULL && height_val[0] != '\0') {
+			if (set_dropdown_from_const_list(data->height_dd, LIST_RESOLUTIONS_STR, height_val)) {
+				(*n_loaded)++;
+			} else if (data->height_dd != NULL) {
+				fprintf(stderr, "Failed to parse NP-Height value '%s'.\n", height_val);
+			}
+		}
+	} else if (copy_all) {
+		gboolean has_w = (width_val != NULL && width_val[0] != '\0');
+		gboolean has_h = (height_val != NULL && height_val[0] != '\0');
+		if (has_w && has_h) {
+			g_string_append_printf(l2, "Width: %s, Height: %s\n", width_val, height_val);
+		} else if (has_w) {
+			g_string_append_printf(l2, "Width: %s\n", width_val);
+		} else if (has_h) {
+			g_string_append_printf(l2, "Height: %s\n", height_val);
+		}
+	}
+
+	apply_np_const_dd(md, "NP-Sampler", "Sampler", data->sampler_dd, LIST_SAMPLES, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_const_dd(md, "NP-Scheduler", "Scheduler", data->scheduler_dd, LIST_SCHEDULES, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_int_spin(md, "NP-Clip-Skip", "Clip skip", data->clip_skip_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-Denoise-Str", "Denoising strength", "%.2f", data->denoise_spin, TRUE, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-CNet-Str", "ControlNet Str", "%.2f", data->cnet_strength_spin, has_cnet, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-Flow-Shift", "Flow Shift", "%.1f", data->flow_shift_spin, TRUE, TRUE, set_widgets, copy_all, l2, n_loaded);
+
+	apply_np_const_dd(md, "NP-Hires-Upscaler", "Hires upscaler", data->hires_upscaler_dd, LIST_HIRES_UPSCALERS, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-Hires-Scale", "Hires scale", "%.2f", data->hires_scale_spin, has_hires, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_int_spin(md, "NP-Hires-Steps", "Hires steps", data->hires_steps_spin, has_hires, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-Hires-Denoise", "Hires Denoising strength", "%.2f", data->hires_denoise_spin, has_hires, FALSE, set_widgets, copy_all, l2, n_loaded);
+}
+
+static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, LoadPNGData *data,
+	GString *l2, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
+{
+	gboolean set_widgets = (copy_info == METADATA_TASK_LOAD_WIDGETS);
+	gboolean copy_all = (copy_info == METADATA_TASK_COPY_ALL);
+	gboolean copy_pp = (copy_info == METADATA_TASK_COPY_POSITIVE || copy_all);
+	gboolean copy_np = (copy_info == METADATA_TASK_COPY_NEGATIVE || copy_all);
 
 	int n_err = 0;
-	int n_loaded = 0;
-	gboolean copied_pp = FALSE;
-	gboolean copied_np = FALSE;
 	const char *ptr = NULL;
 
 	gboolean is_new_format = (
@@ -606,24 +948,31 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 				char *p1 = g_strndup(start, (gsize)(end - start));
 
 				if (set_widgets && data->pos_tb) {
-					clear_adapter_cards(data->box_model_adapters_cards);
-					gtk_drop_down_set_selected(GTK_DROP_DOWN(data->lora_dd), 0);
-					gtk_drop_down_set_selected(GTK_DROP_DOWN(data->embedding_dd), 0);
+					GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
+					if (data->box_model_adapters_cards) {
+						clear_adapter_cards(data->box_model_adapters_cards);
+					}
+					if (data->lora_dd) {
+						gtk_drop_down_set_selected(GTK_DROP_DOWN(data->lora_dd), 0);
+					}
+					if (data->embedding_dd) {
+						gtk_drop_down_set_selected(GTK_DROP_DOWN(data->embedding_dd), 0);
+					}
 
-					char *p2 = extract_adapters_from_prompt(GTK_BOX(data->box_model_adapters_cards),
+					char *p2 = extract_adapters_from_prompt(adapters_box,
 						data->lora_dd, ADAPTER_LORA, POSITIVE_EMBEDDING, p1);
-					char *pprompt = extract_adapters_from_prompt(GTK_BOX(data->box_model_adapters_cards),
-						data->embedding_dd, ADAPTER_EMBEDDING, POSITIVE_EMBEDDING, p2);
-					gtk_text_buffer_set_text(data->pos_tb, pprompt, -1);
+					char *pprompt = extract_adapters_from_prompt(adapters_box,
+						data->embedding_dd, ADAPTER_EMBEDDING, POSITIVE_EMBEDDING, p2 ? p2 : p1);
+					gtk_text_buffer_set_text(data->pos_tb, pprompt ? pprompt : "", -1);
 
-					n_loaded++;
+					(*n_loaded)++;
 					g_free(p2);
 					g_free(pprompt);
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Prompt: %s\n", p1);
 				} else if (copy_pp) {
 					set_clipboard_text_safe(data->win, p1);
-					copied_pp = TRUE;
+					*copied_pp = TRUE;
 				}
 				g_free(p1);
 			} else {
@@ -646,11 +995,12 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 				char *p1 = g_strndup(start, (gsize)(end - start));
 
 				if (set_widgets && data->neg_tb) {
-					char *nprompt = extract_adapters_from_prompt(GTK_BOX(data->box_model_adapters_cards),
+					GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
+					char *nprompt = extract_adapters_from_prompt(adapters_box,
 						data->embedding_dd, ADAPTER_EMBEDDING, NEGATIVE_EMBEDDING, p1);
-					gtk_text_buffer_set_text(data->neg_tb, nprompt, -1);
+					gtk_text_buffer_set_text(data->neg_tb, nprompt ? nprompt : "", -1);
 
-					n_loaded++;
+					(*n_loaded)++;
 					g_free(nprompt);
 				} else if (copy_all) {
 					if (p1[0] != '\0') {
@@ -658,7 +1008,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 					}
 				} else if (copy_np && p1[0] != '\0') {
 					set_clipboard_text_safe(data->win, p1);
-					copied_np = TRUE;
+					*copied_np = TRUE;
 				}
 				g_free(p1);
 			} else {
@@ -682,7 +1032,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (parse_int_value(ptr + strlen("Steps: "), &steps_int)) {
 				if (set_widgets && data->steps_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->steps_spin), steps_int);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Steps: %d\n", steps_int);
 				}
@@ -701,7 +1051,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (parse_double_value(ptr + strlen("CFG scale: "), &cfg_double)) {
 				if (set_widgets && data->cfg_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->cfg_spin), cfg_double);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					append_formatted_double(l2, "CFG scale", "%.1f", cfg_double);
 				}
@@ -722,7 +1072,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 					char seed_str[32];
 					g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
 					gtk_editable_set_text(GTK_EDITABLE(data->seed_entry), seed_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Seed: %" G_GINT64_FORMAT "\n", seed_val);
 				}
@@ -765,7 +1115,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 
 					set_dropdown_from_const_list(data->width_dd, LIST_RESOLUTIONS_STR, width_str);
 					set_dropdown_from_const_list(data->height_dd, LIST_RESOLUTIONS_STR, height_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Width: %d, Height: %d\n", width_int, height_int);
 				}
@@ -782,7 +1132,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 		if (extract_delimited_value(l1->str, "Model: ", ",\r\n", checkpoint_str, sizeof(checkpoint_str))) {
 			if (set_widgets) {
 				set_dropdown_from_gtk_list(data->checkpoint_dd, checkpoint_str);
-				n_loaded++;
+				(*n_loaded)++;
 			} else if (copy_all) {
 				g_string_append_printf(l2, "Checkpoint: %s\n", checkpoint_str);
 			}
@@ -801,7 +1151,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (sampler_found) {
 				if (set_widgets) {
 					set_dropdown_from_const_list(data->sampler_dd, LIST_SAMPLES, sampler_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Sampler: %s\n", sampler_str);
 				}
@@ -822,7 +1172,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (scheduler_found) {
 				if (set_widgets) {
 					set_dropdown_from_const_list(data->scheduler_dd, LIST_SCHEDULES, scheduler_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Scheduler: %s\n", scheduler_str);
 				}
@@ -858,7 +1208,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 				if (set_widgets) {
 					set_dropdown_from_const_list(data->sampler_dd, LIST_SAMPLES, sampler_str);
 					set_dropdown_from_const_list(data->scheduler_dd, LIST_SCHEDULES, scheduler_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Sampler: %s, Scheduler: %s\n", sampler_str, scheduler_str);
 				}
@@ -874,7 +1224,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (extract_delimited_value(ptr, ", VAE: ", ",\r\n", vae_str, sizeof(vae_str))) {
 				if (set_widgets) {
 					set_dropdown_from_gtk_list(data->vae_dd, vae_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "VAE: %s\n", vae_str);
 				}
@@ -900,7 +1250,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (parse_int_value(ptr + strlen(", Clip skip: "), &clip_skip_value)) {
 				if (set_widgets && data->clip_skip_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->clip_skip_spin), clip_skip_value);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Clip skip: %d\n", clip_skip_value);
 				}
@@ -924,7 +1274,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (extract_delimited_value(ptr, upscaler_key, ",\r\n", hires_upscaler_str, sizeof(hires_upscaler_str))) {
 				if (set_widgets) {
 					set_dropdown_from_gtk_list(data->hires_upscaler_dd, hires_upscaler_str);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Hires upscale: %s\n", hires_upscaler_str);
 				}
@@ -964,7 +1314,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 				if (hires_scale_double >= 0.0) {
 					if (set_widgets && data->hires_scale_spin) {
 						gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_scale_spin), hires_scale_double);
-						n_loaded++;
+						(*n_loaded)++;
 					} else if (copy_all) {
 						append_formatted_double(l2, "Hires scale", "%.2f", hires_scale_double);
 					}
@@ -984,7 +1334,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (parse_int_value(ptr + strlen(", Hires steps: "), &hires_steps_int)) {
 				if (set_widgets && data->hires_steps_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_steps_spin), hires_steps_int);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Hires steps: %d\n", hires_steps_int);
 				}
@@ -1003,7 +1353,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			if (parse_double_value(ptr + strlen(", Denoising strength: "), &hires_denoising_str_double)) {
 				if (set_widgets && data->hires_denoise_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_denoise_spin), hires_denoising_str_double);
-					n_loaded++;
+					(*n_loaded)++;
 				} else if (copy_all) {
 					append_formatted_double(l2, "Hires Denoising strength", "%.2f", hires_denoising_str_double);
 				}
@@ -1023,7 +1373,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 				if (denoise_str_value >= 0.0 && denoise_str_value <= 1.0) {
 					if (set_widgets && data->denoise_spin) {
 						gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->denoise_spin), denoise_str_value);
-						n_loaded++;
+						(*n_loaded)++;
 					} else if (copy_all) {
 						append_formatted_double(l2, "Denoising strength", "%.2f", denoise_str_value);
 					}
@@ -1036,6 +1386,38 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 			fprintf(stderr, "Failed to parse Denoise strength data.\n");
 			n_err++;
 		}
+	}
+}
+
+static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGData *data)
+{
+	if (!path || !data) return;
+
+	gboolean set_widgets = (copy_info == METADATA_TASK_LOAD_WIDGETS);
+	gboolean copy_all = (copy_info == METADATA_TASK_COPY_ALL);
+	gboolean copy_pp = (copy_info == METADATA_TASK_COPY_POSITIVE || copy_all);
+	gboolean copy_np = (copy_info == METADATA_TASK_COPY_NEGATIVE || copy_all);
+
+	const char *err_msg = NULL;
+	PNGMDData *md = read_png_text_chunks(path, &err_msg);
+	if (!md) {
+		if (data->win) {
+			show_simple_message(data->win, "Error loading PNG info", (char *)(err_msg ? err_msg : "Failed to read PNG metadata"), 1);
+		}
+		return;
+	}
+
+	GString *l2 = g_string_new(NULL);
+	int n_loaded = 0;
+	gboolean copied_pp = FALSE;
+	gboolean copied_np = FALSE;
+
+	if (has_np_metadata(md)) {
+		apply_np_metadata(md, copy_info, data, l2, &n_loaded, &copied_pp, &copied_np);
+	} else {
+		GString *l1 = png_metadata_to_legacy_string(md);
+		apply_legacy_metadata(l1, copy_info, data, l2, &n_loaded, &copied_pp, &copied_np);
+		g_string_free(l1, TRUE);
 	}
 
 	if (copy_all) {
@@ -1060,7 +1442,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 		}
 	}
 
-	g_string_free(l1, TRUE);
+	png_metadata_free(md);
 	g_string_free(l2, TRUE);
 }
 

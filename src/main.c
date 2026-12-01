@@ -160,7 +160,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	GtkWidget *model_args_separator;
 	GtkWidget *model_args_lab;
-	GtkWidget *chroma_dit_mask_check, *qwen_zero_cond_t_check;
+	GtkWidget *chroma_dit_mask_check, *qwen_zero_cond_t_check, *qwen_2_turbo_sigma_preset_check;
 	
 	GtkWidget *fa_separator;
 	GtkWidget *fa_toggle_lab;
@@ -1392,6 +1392,15 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(qwen_zero_cond_t_check), app_data->qwen_zero_cond_t_bool == 1 ? TRUE : FALSE);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(qwen_zero_cond_t_check), "Enhances image edit fidelity and detail resolution.");
 	gtk_box_append (GTK_BOX (box_extra_opts_inner), qwen_zero_cond_t_check);
+
+	qwen_2_turbo_sigma_preset_check = gtk_check_button_new_with_label("Enable Qwen 2.1 Turbo Sigma Preset");
+	gtk_widget_add_css_class(qwen_2_turbo_sigma_preset_check, "custom_check");
+	gtk_widget_set_margin_bottom (qwen_2_turbo_sigma_preset_check, MEDIUM_SPACING);
+	gtk_widget_set_halign(qwen_2_turbo_sigma_preset_check, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(qwen_2_turbo_sigma_preset_check, GTK_ALIGN_CENTER);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(qwen_2_turbo_sigma_preset_check), app_data->qwen_2_turbo_sigma_preset_bool == 1 ? TRUE : FALSE);
+	gtk_widget_set_tooltip_text(GTK_WIDGET(qwen_2_turbo_sigma_preset_check), "Enable Qwen 2.1 Turbo fixed 8-step sigma schedule.");
+	gtk_box_append (GTK_BOX (box_extra_opts_inner), qwen_2_turbo_sigma_preset_check);
 	
 	//Set Extra Options Widgets
 	
@@ -2025,6 +2034,7 @@ app_activate (GApplication *app, gpointer user_data)
 	reset_d->update_cache_check = update_cache_check;
 	reset_d->chroma_dit_mask_check = chroma_dit_mask_check;
 	reset_d->qwen_zero_cond_t_check = qwen_zero_cond_t_check;
+	reset_d->qwen_2_turbo_sigma_preset_check = qwen_2_turbo_sigma_preset_check;
 	reset_d->verbose_check = verbose_check;
 	reset_d->vae_tiling_dd = vae_tiling_dd;
 	reset_d->model_runtime_backend_dd = model_runtime_backend_dd;
@@ -2091,13 +2101,24 @@ app_activate (GApplication *app, gpointer user_data)
 	load_png_info_d->pos_tb = pos_tb;
 	load_png_info_d->neg_tb = neg_tb;
 	load_png_info_d->steps_spin = steps_spin;
+	load_png_info_d->batch_count_spin = batch_count_spin;
 	load_png_info_d->cfg_spin = cfg_spin;
+	load_png_info_d->cnet_strength_spin = cnet_strength_spin;
 	load_png_info_d->denoise_spin = denoise_spin;
+	load_png_info_d->flow_shift_spin = flow_shift_spin;
 	load_png_info_d->clip_skip_spin = clip_skip_spin;
 	load_png_info_d->seed_entry = seed_entry;
 	load_png_info_d->width_dd = width_dd;
 	load_png_info_d->height_dd = height_dd;
 	load_png_info_d->checkpoint_dd = checkpoint_dd;
+	load_png_info_d->checkpoint_family_dd = checkpoint_family_dd;
+	load_png_info_d->clip_l_dd = clip_l_dd;
+	load_png_info_d->clip_g_dd = clip_g_dd;
+	load_png_info_d->cnet_dd = cnet_dd;
+	load_png_info_d->llm_vision_dd = llm_vision_dd;
+	load_png_info_d->text_enc_dd = text_enc_dd;
+	load_png_info_d->tokenizer_dd = tokenizer_dd;
+	load_png_info_d->upscaler_dd = upscaler_dd;
 	load_png_info_d->lora_dd = lora_dd;
 	load_png_info_d->embedding_dd = embedding_dd;
 	load_png_info_d->vae_dd = vae_dd;
@@ -2162,6 +2183,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gen_d->kontext_check = kontext_check;
 	gen_d->llm_check = llm_check;
 	gen_d->mmap_check = mmap_check;
+	gen_d->qwen_2_turbo_sigma_preset_check = qwen_2_turbo_sigma_preset_check;
 	gen_d->qwen_zero_cond_t_check = qwen_zero_cond_t_check;
 	gen_d->taesd_check = taesd_check;
 	gen_d->update_cache_check = update_cache_check;

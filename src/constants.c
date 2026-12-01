@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include "constants.h"
 
-const char* APP_NAME_VERSION = "Neural Pixel v0.9.9";
+const char* APP_NAME_VERSION = "Neural Pixel v0.10.0";
 const char* APP_AUTHOR = "Copyright © 2024-2026, Luiz Alcantara";
 const char* APP_DESC = "\nA free and simple GTK4 frontend for stable-diffusion.cpp";
 const char* APP_DESC2 = "This application includes 'stable-diffusion.cpp'\n created by @leejet";
@@ -58,7 +58,7 @@ const size_t LIST_VAE_TILE_SIZES_COUNT = sizeof(LIST_VAE_TILE_SIZES) / sizeof(LI
 const char* LIST_HIRES_UPSCALERS[] = {"Disabled", "Lanczos", "Latent", "Latent (nearest)", "Latent (antialiased)", "Nearest", NULL};
 const size_t LIST_HIRES_UPSCALERS_COUNT = sizeof(LIST_HIRES_UPSCALERS) / sizeof(LIST_HIRES_UPSCALERS[0]);
 
-const char* LIST_MODEL_FAMILIES[] = {"Anima", "Chroma", "FLUX.1", "FLUX.2", "FLUX.3", "Krea-2", "Qwen Image 2.1", "Qwen Image Edit 2511", "SD 1.x | 2.x | SDXL", "SD 3.X", "Z-Image", NULL};
+const char* LIST_MODEL_FAMILIES[] = {"Anima", "Chroma", "FLUX.1", "FLUX.2", "FLUX.3", "Krea-2", "Qwen Image 2.1", "Qwen Image Edit 2511", "Stable Diffusion (1.x | 2.x | XL)", "SD 3.x", "Z-Image", NULL};
 const size_t LIST_MODEL_FAMILIES_COUNT = sizeof(LIST_MODEL_FAMILIES) / sizeof(LIST_MODEL_FAMILIES[0]);
  
 const char* POSITIVE_PROMPT = "masterpiece, high quality, realistic, ultra-detailed, rose, red flower, dewdrops, lush green grass, soft sunlight, cozy atmosphere, (bokeh, macro shot), depth of field, blurry background, mountain in distance, ethereal, RAW photo, photo noise, film grain";

@@ -9,7 +9,9 @@
 void factory_setup_cb (GtkListItemFactory *factory, GtkListItem *list_item, gpointer user_data)
 {
 	GtkWidget *label = gtk_label_new(NULL);
-	gtk_list_item_set_child (list_item, label);
+	//gtk_label_set_xalign(GTK_LABEL(label), 0.5);
+	//gtk_widget_set_hexpand(label, TRUE);
+	gtk_list_item_set_child(list_item, label);
 }
 
 void factory_bind_cb (GtkListItemFactory *factory, GtkListItem *list_item, gpointer user_data)

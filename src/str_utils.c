@@ -301,7 +301,7 @@ gint64 generate_sd_seed()
 	x *= G_GUINT64_CONSTANT (0xC4CEB9FE1A85EC53);
 	x ^= x >> 33;
 
-	return (gint64) (x & G_GUINT64_CONSTANT (0x7FFFFFFFFFFFFFFF));
+	return (gint64) (guint32) ((x >> 32) ^ (x & G_GUINT64_CONSTANT (0xFFFFFFFF)));
 }
 
 char *get_time_str()
@@ -379,24 +379,27 @@ char *normalize_word(const char *word)
 
 gboolean seed_entry_get_value(GtkEditable *editable, gint64 *out_value)
 {
-	const char *text = gtk_editable_get_text (editable);
+	const char *text = gtk_editable_get_text(editable);
+	gint64 value;
 
-	if (text[0] == '\0' || g_strcmp0 (text, "-") == 0) {
-		*out_value = -1;
-		return FALSE;
+	if (text[0] == '\0') {
+		*out_value = generate_sd_seed();
+		return TRUE;
 	}
 
-	if (!g_ascii_string_to_signed (text, 10, -1, G_MAXINT64, out_value, NULL)) {
-		*out_value = -1;
-		return FALSE;
+	if (!g_ascii_string_to_signed(text, 10, -1, G_MAXINT64, &value, NULL)) {
+		g_printerr("[E] Seed entry had an invalid value at read time, using random value.\n");
+		*out_value = generate_sd_seed();
+		return TRUE;
 	}
 
-	if (*out_value == -1) {
-		gint64 r_seed = generate_sd_seed();
-		if (r_seed) *out_value = r_seed;
+	if (value == -1) {
+		*out_value = generate_sd_seed();
+		return TRUE;
 	}
 
-	return TRUE;
+	*out_value = value;
+	return FALSE;
 }
 
 gboolean string_equal(gconstpointer a, gconstpointer b)

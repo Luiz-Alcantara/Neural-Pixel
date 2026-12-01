@@ -811,6 +811,9 @@ void reset_default_btn_cb (GtkWidget* btn, gpointer user_data)
 
 	GtkWidget *qwen_zero_cond_t_check = data->qwen_zero_cond_t_check;
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(qwen_zero_cond_t_check), DISABLED_OPT == 1 ? TRUE : FALSE);
+
+	GtkWidget *qwen_2_turbo_sigma_preset_check = data->qwen_2_turbo_sigma_preset_check;
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(qwen_2_turbo_sigma_preset_check), DISABLED_OPT == 1 ? TRUE : FALSE);
 	
 	GtkWidget *verbose_check = data->verbose_check;
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(verbose_check), DISABLED_OPT == 1 ? TRUE : FALSE);

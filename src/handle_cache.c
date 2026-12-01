@@ -45,6 +45,7 @@ void load_cache_fallback(gpointer user_data)
 	data->verbose_bool = DISABLED_OPT;
 	data->chroma_dit_mask_bool = ENABLED_OPT;
 	data->qwen_zero_cond_t_bool = DISABLED_OPT;
+	data->qwen_2_turbo_sigma_preset_bool = DISABLED_OPT;
 	
 	data->seed_value = DEFAULT_SEED;
 	
@@ -374,6 +375,13 @@ void load_cache(gpointer user_data)
 		} else {
 			data->qwen_zero_cond_t_bool = DISABLED_OPT;
 		}
+
+		char *qwen_2_turbo_sigma_preset_bool_str = g_hash_table_lookup(config_table, "qwen_2_turbo_sigma_preset_bool");
+		if (qwen_2_turbo_sigma_preset_bool_str) {
+			sscanf(qwen_2_turbo_sigma_preset_bool_str, "%d", &data->qwen_2_turbo_sigma_preset_bool);
+		} else {
+			data->qwen_2_turbo_sigma_preset_bool = DISABLED_OPT;
+		}
 		
 		char *model_runtime_backend_index_str = g_hash_table_lookup(config_table, "model_runtime_backend_index");
 		if (model_runtime_backend_index_str) {
@@ -640,6 +648,7 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "verbose_bool=%d\n", data->verbose_enabled);
 	fprintf(cf, "chroma_dit_mask_bool=%d\n", data->chroma_dit_mask_enabled);
 	fprintf(cf, "qwen_zero_cond_t_bool=%d\n", data->qwen_zero_cond_t_enabled);
+	fprintf(cf, "qwen_2_turbo_sigma_preset_bool=%d\n", data->qwen_2_turbo_sigma_preset_enabled);
 	fprintf(cf, "model_runtime_backend_index=%d\n", data->model_runtime_backend_index);
 	fprintf(cf, "model_param_backend_index=%d\n", data->model_param_backend_index);
 	fprintf(cf, "te_runtime_backend_index=%d\n", data->te_runtime_backend_index);
@@ -652,7 +661,7 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "upscaler_param_backend_index=%d\n", data->upscaler_param_backend_index);
 	fprintf(cf, "detector_runtime_backend_index=%d\n", data->detector_runtime_backend_index);
 	fprintf(cf, "detector_param_backend_index=%d\n", data->detector_param_backend_index);
-	g_fprintf(cf, "seed=%" G_GINT64_FORMAT "\n", data->seed_value);
+	g_fprintf(cf, "seed=%" G_GINT64_FORMAT "\n", data->is_seed_random ? -1 : data->seed_value);
 	fprintf(cf, "cfg_scale=%.1f\n", data->cfg_scale_value);
 	fprintf(cf, "cnet_strength=%.2f\n", data->cnet_strength_value);
 	fprintf(cf, "denoise_strength=%.2f\n", data->denoise_strength_value);
