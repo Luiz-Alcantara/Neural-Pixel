@@ -13,9 +13,14 @@
 
 Neural Pixel is a fast, Vulkan-powered image generation tool that runs on almost any GPU from 2014+ (requires at least 2GB VRAM for SD 1.5 or 3GB for SDXL). Skip the CUDA/ROCm headache and Python dependency hell, Neural Pixel is simple, portable, and high-performing!
 
+> [!IMPORTANT]
+> **This app uses a pinned version of stable-diffusion.cpp.**
+> The validated commit is [`5dcfa79`](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1104-5dcfa79).
+> I update it manually, roughly every 1–2 months, after testing.
+> Newer `sd.cpp` commits are **not** supported until I validate them.
+
 ## Compatibility
 
-- The current validated stable-diffusion.cpp commit is: [`5dcfa79`](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1104-5dcfa79).
 - Neural Pixel supports leading image generation models such as SDXL and FLUX, plus a broad range of community models, extensions, and runtimes.
 - For more information about `ADetailer` and how to convert the files, check [this](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/adetailer.md).
 - By default, the release ZIP packages include support for Vulkan and CPU inference only.
