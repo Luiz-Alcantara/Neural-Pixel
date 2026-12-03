@@ -128,6 +128,7 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "mmap_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "taesd_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "update_cache_bool=%d\n", ENABLED_OPT);
+			fprintf(cf, "sound_bool=%d\n", ENABLED_OPT);
 			fprintf(cf, "verbose_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "chroma_dit_mask_bool=%d\n", ENABLED_OPT);
 			fprintf(cf, "qwen_zero_cond_t_bool=%d\n", DISABLED_OPT);

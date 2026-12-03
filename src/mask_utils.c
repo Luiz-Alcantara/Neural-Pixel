@@ -129,7 +129,7 @@ static void save_png_mask(GtkButton *btn, gpointer user_data)
 	if (status != CAIRO_STATUS_SUCCESS) {
 		g_printerr("Error saving PNG: %s\n", cairo_status_to_string(status));
 	} else {
-		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Mask image set.");
+		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Mask image set.", FALSE, FALSE);
 		
 		clear_img2img_overlay(GTK_OVERLAY(data->overlay_img2img));
 		

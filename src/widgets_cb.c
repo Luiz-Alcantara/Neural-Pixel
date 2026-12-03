@@ -8,6 +8,7 @@
 #endif
 #include "constants.h"
 #include "file_utils.h"
+#include "handle_cache.h"
 #include "preview_trash.h"
 #include "str_utils.h"
 #include "structs.h"
@@ -56,12 +57,12 @@ void add_image_to_favorites(GtkWidget *btn, gpointer user_data)
 					fprintf(fcf, "%s\n", file_to_favorite);
 					fclose(fcf);
 
-					show_toast_notification(GTK_OVERLAY(data->main_overlay), "Added to favorites!");
+					show_toast_notification(GTK_OVERLAY(data->main_overlay), "Added to favorites!", TRUE, TRUE);
 				} else {
 					g_printerr("File '.cache/favorites' does not exist or cannot be accessed.\n");
 				}	
 			} else {
-				show_toast_notification(GTK_OVERLAY(data->main_overlay), "Already in favorites.");
+				show_toast_notification(GTK_OVERLAY(data->main_overlay), "Already in favorites.", TRUE, TRUE);
 				g_printerr("Failed to add image to favorites, it is already favorited.\n");
 			}
 		} else {
@@ -197,7 +198,7 @@ void clear_mask_btn_cb (GtkButton *btn, gpointer user_data)
 	LoadImg2ImgData *data = user_data;
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->inpaint_check), FALSE);
 	clear_img2img_overlay(GTK_OVERLAY(data->overlay_img2img));
-	show_toast_notification(GTK_OVERLAY(data->main_overlay), "Mask image cleared.");
+	show_toast_notification(GTK_OVERLAY(data->main_overlay), "Mask image cleared.", FALSE, FALSE);
 }
 
 void clear_img2img_btn_cb (GtkButton *btn, gpointer user_data)
@@ -210,7 +211,7 @@ void clear_img2img_btn_cb (GtkButton *btn, gpointer user_data)
 	gtk_picture_set_filename(preview_img, EMPTY_IMG_PATH);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->detector_check), FALSE);
 	clear_mask_btn_cb(NULL, user_data);
-	show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image cleared.");
+	show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image cleared.", FALSE, FALSE);
 }
 
 gboolean close_app_callback(GtkWindow *win, gpointer user_data)
@@ -874,7 +875,7 @@ static void save_lora_triggers(GtkWidget *btn, gpointer user_data)
 
 		g_free(tb_cont);
 
-		show_toast_notification(GTK_OVERLAY(data->main_overlay), "LoRA triggers saved.");
+		show_toast_notification(GTK_OVERLAY(data->main_overlay), "LoRA triggers saved.", FALSE, FALSE);
 	} else {
 		g_printerr("Error saving LoRA triggers data. Try restarting the app.\n");
 	}
@@ -1249,6 +1250,18 @@ void toggle_fa_options(GtkToggleButton *btn, gpointer user_data)
 	} else {
 		*i = 0;
 	}
+}
+
+void toggle_sound_btn_cb(GtkButton *btn, gpointer user_data)
+{
+	AppStartData *app_data = user_data;
+	gboolean enabled = !get_toast_sound_enabled();
+
+	set_toast_sound_enabled(enabled);
+	if (app_data) app_data->sound_bool = enabled ? ENABLED_OPT : DISABLED_OPT;
+
+	gtk_button_set_icon_name(btn, enabled ? "audio-volume-high-symbolic" : "audio-volume-muted-symbolic");
+	update_cache_bool("sound_bool", enabled);
 }
 
 void toggle_wgt_visibility(GtkButton *btn, gpointer user_data)

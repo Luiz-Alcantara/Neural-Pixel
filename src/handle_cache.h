@@ -11,4 +11,6 @@ void load_prompt_text(GtkTextBuffer *text_buffer, GtkWidget *box_model_adapters_
 
 void update_cache(GenerationSnapshotData *data);
 
+void update_cache_bool(const char *key, gboolean enabled);
+
 #endif // HANDLE_CACHE_H

@@ -217,7 +217,7 @@ static void on_send_to_trash_finish(GObject* source_object, GAsyncResult* res, g
 		if (ui_alive && trash_d->preview_d) {
 			PreviewImageData *data = trash_d->preview_d;
 			
-			if (data->main_overlay) show_toast_notification(GTK_OVERLAY(data->main_overlay), "Failed to move image to trash.");
+			if (data->main_overlay) show_toast_notification(GTK_OVERLAY(data->main_overlay), "Failed to move image to trash.", FALSE, FALSE);
 
 			if (trash_d->trashed_file_path && check_file_exists(trash_d->trashed_file_path, 0) == 1) {
 				guint existing_idx = 0;

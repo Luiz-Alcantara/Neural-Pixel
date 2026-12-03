@@ -531,8 +531,10 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 		
 		if (is_preview_enabled && data->preview_image_files->len > 0) {
 			gtk_picture_set_filename(GTK_PICTURE(data->preview_image_widget), result_img_path);
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Completed!", TRUE, TRUE);
 		} else if (data->preview_image_files->len > 0) {
 			gtk_picture_set_filename(GTK_PICTURE(data->preview_image_widget), EMPTY_IMG_PATH);
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Completed!", TRUE, TRUE);
 		} else {
 			g_printerr("[E] No images in 'outputs' directory.\n");
 			gtk_picture_set_filename(GTK_PICTURE(data->preview_image_widget), DEFAULT_IMG_PATH);
@@ -540,7 +542,7 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 		
 		gtk_label_set_label(GTK_LABEL(data->preview_label), data->preview_label_string->str);
 	} else {
-		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Interrupted/Failed!");
+		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Interrupted/Failed!", TRUE, FALSE);
 		g_printerr("[E] Image generation ended without producing an image.\n");
 		if (is_preview_enabled) {
 			if (data->preview_image_files->len < 1) gtk_picture_set_filename(GTK_PICTURE(data->preview_image_widget), DEFAULT_IMG_PATH);

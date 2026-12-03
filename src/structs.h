@@ -37,6 +37,7 @@ typedef struct {
 	int mmap_bool;
 	int taesd_bool;
 	int update_cache_bool;
+	int sound_bool;
 	int verbose_bool;
 	int chroma_dit_mask_bool;
 	int qwen_zero_cond_t_bool;
@@ -540,6 +541,7 @@ typedef struct {
 	GtkOverlay *overlay;
 	GtkWidget *active_rev;
 	GtkWidget *dismissing_rev;
+	GtkMediaStream *media_stream;
 	guint toast_timeout_id;
 	guint remove_timeout_id;
 } ToastNotificationData;

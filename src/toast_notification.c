@@ -1,12 +1,35 @@
 #include <gtk/gtk.h>
 #include "constants.h"
 #include "structs.h"
+#include "toast_notification.h"
+
+static gboolean toast_sound_enabled = TRUE;
+
+void set_toast_sound_enabled(gboolean enabled)
+{
+	toast_sound_enabled = enabled;
+}
+
+gboolean get_toast_sound_enabled(void)
+{
+	return toast_sound_enabled;
+}
+
+static void stop_toast_sound(ToastNotificationData *data)
+{
+	if (data->media_stream) {
+		gtk_media_stream_pause(data->media_stream);
+		gtk_media_file_clear(GTK_MEDIA_FILE(data->media_stream));
+		g_clear_object(&data->media_stream);
+	}
+}
 
 static void free_toast_data(gpointer user_data)
 {
 	ToastNotificationData *data = user_data;
 	if (data->toast_timeout_id > 0) g_source_remove(data->toast_timeout_id);
 	if (data->remove_timeout_id > 0) g_source_remove(data->remove_timeout_id);
+	stop_toast_sound(data);
 	g_free(data);
 }
 
@@ -17,6 +40,7 @@ static gboolean remove_toast_wgt(gpointer user_data)
 		gtk_overlay_remove_overlay(data->overlay, data->dismissing_rev);
 		data->dismissing_rev = NULL;
 	}
+	stop_toast_sound(data);
 	data->remove_timeout_id = 0;
 	return G_SOURCE_REMOVE;
 }
@@ -34,7 +58,7 @@ static gboolean toast_dismiss(gpointer user_data)
 	return G_SOURCE_REMOVE;
 }
 
-void show_toast_notification(GtkOverlay *overlay, const char *msg_text)
+void show_toast_notification(GtkOverlay *overlay, const char *msg_text, gboolean play_sound, gboolean success)
 {
 	ToastNotificationData *data = g_object_get_data(G_OBJECT(overlay), "toast-data");
 	if (!data) {
@@ -76,4 +100,13 @@ void show_toast_notification(GtkOverlay *overlay, const char *msg_text)
 
 	gtk_revealer_set_reveal_child(GTK_REVEALER(rev), TRUE);
 	data->toast_timeout_id = g_timeout_add(3000, toast_dismiss, data);
+
+	if (play_sound && toast_sound_enabled) {
+		stop_toast_sound(data);
+		const char *sound_path = success ? SUCCESS_SOUND_PATH : ERROR_SOUND_PATH;
+		if (g_file_test(sound_path, G_FILE_TEST_IS_REGULAR)) {
+			data->media_stream = gtk_media_file_new_for_filename(sound_path);
+			if (data->media_stream) gtk_media_stream_play(data->media_stream);
+		}
+	}
 }

@@ -1424,21 +1424,21 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 		if (l2->len > 0) {
 			g_string_append_printf(l2, "Application: %s (stable-diffusion.cpp)", APP_NAME_VERSION);
 			set_clipboard_text_safe(data->win, l2->str);
-			if (data->main_overlay) show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Info Copied!");
+			if (data->main_overlay) show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Info Copied!", FALSE, FALSE);
 		} else if (data->main_overlay) {
-			show_toast_notification(GTK_OVERLAY(data->main_overlay), "No generation info found.");
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), "No generation info found.", FALSE, FALSE);
 		}
 	} else if (copy_pp) {
 		if (data->main_overlay) {
-			show_toast_notification(GTK_OVERLAY(data->main_overlay), copied_pp ? "Positive Prompt Copied!" : "No positive prompt found.");
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), copied_pp ? "Positive Prompt Copied!" : "No positive prompt found.", FALSE, FALSE);
 		}
 	} else if (copy_np) {
 		if (data->main_overlay) {
-			show_toast_notification(GTK_OVERLAY(data->main_overlay), copied_np ? "Negative Prompt Copied!" : "No negative prompt found.");
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), copied_np ? "Negative Prompt Copied!" : "No negative prompt found.", FALSE, FALSE);
 		}
 	} else if (set_widgets) {
 		if (data->main_overlay) {
-			show_toast_notification(GTK_OVERLAY(data->main_overlay), n_loaded > 0 ? "Generation Info Loaded!" : "No generation info found.");
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), n_loaded > 0 ? "Generation Info Loaded!" : "No generation info found.", FALSE, FALSE);
 		}
 	}
 
@@ -1467,7 +1467,7 @@ static void apply_img2img_file(LoadImg2ImgData *data, const char *path)
 				clear_img2img_overlay(GTK_OVERLAY(data->overlay_img2img));
 			}
 			if (data->main_overlay) {
-				show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.");
+				show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.", FALSE, FALSE);
 			}
 			return;
 		}
@@ -1667,7 +1667,7 @@ void load_from_img_preview(GtkWidget *btn, gpointer user_data)
 	} else {
 		g_printerr("No images in the 'output' directory, using default image.\n");
 		if (data->main_overlay) {
-			show_toast_notification(GTK_OVERLAY(data->main_overlay), "No images in the 'output' directory.");
+			show_toast_notification(GTK_OVERLAY(data->main_overlay), "No images in the 'output' directory.", FALSE, FALSE);
 		}
 		set_png_metadata(DEFAULT_IMG_PATH, task, data);
 	}
@@ -1837,7 +1837,7 @@ void set_current_preview_to_img2img(GtkWidget *btn, gpointer user_data)
 					gtk_widget_add_css_class(data->img2img_visibility_toggle_btn, "custom_btn_img2img");
 				}
 				if (data->main_overlay) {
-					show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.");
+					show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.", FALSE, FALSE);
 				}
 			} else {
 				g_printerr("Error loading current preview image into img2img: %s\n", tex_err ? tex_err->message : "Unknown error");

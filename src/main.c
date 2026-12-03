@@ -17,6 +17,7 @@
 #include "spell_check.h"
 #include "str_utils.h"
 #include "structs.h"
+#include "toast_notification.h"
 #include "widgets_cb.h"
 
 static void
@@ -28,6 +29,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	AppStartData *app_data = user_data;
 	load_cache(user_data);
+	set_toast_sound_enabled(app_data->sound_bool == ENABLED_OPT);
 	
 	PreviewImageData *preview_d;
 	preview_d = g_new0 (PreviewImageData, 1);
@@ -56,7 +58,7 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *properties_scrollable;
 
 	GtkWidget *box_properties;
-	GtkWidget *info_btn, *donate_btn, *reload_btn, *reset_default_btn, *load_from_img_btn, *show_favorites_btn;
+	GtkWidget *info_btn, *donate_btn, *reload_btn, *reset_default_btn, *load_from_img_btn, *show_favorites_btn, *toggle_sound_btn;
 
 	GtkWidget *img2img_visibility_toggle_btn;
 	GtkWidget *box_img2img, *box_img2img_inner, *box_img2img_top_buttons, *box_preview_img2img, *box_img2img_bottom_buttons;
@@ -312,6 +314,11 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(show_favorites_btn, "custom_btn_title");
 	gtk_widget_set_tooltip_text(GTK_WIDGET(show_favorites_btn),
 	"Favorites Manager.");
+
+	toggle_sound_btn = gtk_button_new_from_icon_name (app_data->sound_bool == ENABLED_OPT ? "audio-volume-high-symbolic" : "audio-volume-muted-symbolic");
+	gtk_widget_add_css_class(toggle_sound_btn, "custom_btn_title");
+	gtk_widget_set_tooltip_text(GTK_WIDGET(toggle_sound_btn), "Toggle notification sounds.");
+	g_signal_connect(toggle_sound_btn, "clicked", G_CALLBACK (toggle_sound_btn_cb), app_data);
 	
 	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), info_btn);
 	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), donate_btn);
@@ -319,6 +326,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), reset_default_btn);
 	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), load_from_img_btn);
 	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), show_favorites_btn);
+	gtk_header_bar_pack_start ( GTK_HEADER_BAR (titlebar), toggle_sound_btn);
 	
 	//Properties Scrollable
 	properties_scrollable = gtk_scrolled_window_new();

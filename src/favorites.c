@@ -234,7 +234,7 @@ static void on_delete_favorite(GtkButton *btn, gpointer user_data)
 
 	gtk_string_list_remove(favorites_d->store, pos);
 	save_favorites(favorites_d->store);
-	show_toast_notification(GTK_OVERLAY(favorites_d->load_png_info_d->main_overlay), "Favorite removed.");
+	show_toast_notification(GTK_OVERLAY(favorites_d->load_png_info_d->main_overlay), "Favorite removed.", FALSE, FALSE);
 }
 
 static void on_favorites_changed(GListModel *model, guint position, guint removed, guint added, gpointer user_data)

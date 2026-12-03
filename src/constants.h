@@ -94,6 +94,8 @@ extern const char* CACHE_FILE_PATH;
 extern const char* DEFAULT_IMG_PATH;
 extern const char* EMPTY_IMG_PATH;
 extern const char* LOADING_IMG_PATH;
+extern const char* SUCCESS_SOUND_PATH;
+extern const char* ERROR_SOUND_PATH;
 extern const char* MASK_IMG_PATH;
 extern const int DEFAULT_BACKEND;
 extern const int DEFAULT_CHECKPOINT_FAMILY;

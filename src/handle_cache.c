@@ -42,6 +42,7 @@ void load_cache_fallback(gpointer user_data)
 	data->mmap_bool = DISABLED_OPT;
 	data->taesd_bool = DISABLED_OPT;
 	data->update_cache_bool = ENABLED_OPT;
+	data->sound_bool = ENABLED_OPT;
 	data->verbose_bool = DISABLED_OPT;
 	data->chroma_dit_mask_bool = ENABLED_OPT;
 	data->qwen_zero_cond_t_bool = DISABLED_OPT;
@@ -355,6 +356,13 @@ void load_cache(gpointer user_data)
 			data->update_cache_bool = ENABLED_OPT;
 		}
 		
+		char *sound_bool_str = g_hash_table_lookup(config_table, "sound_bool");
+		if (sound_bool_str) {
+			sscanf(sound_bool_str, "%d", &data->sound_bool);
+		} else {
+			data->sound_bool = ENABLED_OPT;
+		}
+		
 		char *verbose_bool_str = g_hash_table_lookup(config_table, "verbose_bool");
 		if (verbose_bool_str) {
 			sscanf(verbose_bool_str, "%d", &data->verbose_bool);
@@ -645,6 +653,7 @@ void update_cache(GenerationSnapshotData *data)
 	fprintf(cf, "mmap_bool=%d\n", data->mmap_enabled);
 	fprintf(cf, "taesd_bool=%d\n", data->taesd_enabled);
 	fprintf(cf, "update_cache_bool=%d\n", ENABLED_OPT);
+	fprintf(cf, "sound_bool=%d\n", data->app_data ? data->app_data->sound_bool : ENABLED_OPT);
 	fprintf(cf, "verbose_bool=%d\n", data->verbose_enabled);
 	fprintf(cf, "chroma_dit_mask_bool=%d\n", data->chroma_dit_mask_enabled);
 	fprintf(cf, "qwen_zero_cond_t_bool=%d\n", data->qwen_zero_cond_t_enabled);
@@ -671,4 +680,39 @@ void update_cache(GenerationSnapshotData *data)
 	fclose(cf);
 
 	return;
+}
+
+void update_cache_bool(const char *key, gboolean enabled)
+{
+	if (check_file_exists(CACHE_FILE_PATH, 1) != 1) return;
+
+	gchar *contents = NULL;
+	if (!g_file_get_contents(CACHE_FILE_PATH, &contents, NULL, NULL)) return;
+
+	gchar **lines = g_strsplit(contents, "\n", -1);
+	g_free(contents);
+
+	gchar *prefix = g_strdup_printf("%s=", key);
+	GString *out = g_string_new(NULL);
+	gboolean found = FALSE;
+
+	for (gchar **l = lines; *l != NULL; l++) {
+		if (**l == '\0' && *(l + 1) == NULL) break;
+		if (g_str_has_prefix(*l, prefix)) {
+			g_string_append_printf(out, "%s=%d\n", key, enabled ? ENABLED_OPT : DISABLED_OPT);
+			found = TRUE;
+		} else {
+			g_string_append_printf(out, "%s\n", *l);
+		}
+	}
+
+	if (!found) {
+		g_string_append_printf(out, "%s=%d\n", key, enabled ? ENABLED_OPT : DISABLED_OPT);
+	}
+
+	g_file_set_contents(CACHE_FILE_PATH, out->str, -1, NULL);
+
+	g_free(prefix);
+	g_string_free(out, TRUE);
+	g_strfreev(lines);
 }
