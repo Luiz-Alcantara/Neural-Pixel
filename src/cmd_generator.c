@@ -467,6 +467,7 @@ static void build_flux2_cmd(GenerationSnapshotData *data)
 	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
 	append_vae(data, TRUE, "FLUX.2", NULL);
 	append_text_encoder(data, "--llm", TRUE, "FLUX.2");
+	append_llm_vision(data, FALSE, "FLUX.2");
 	append_tokenizer(data);
 	append_input_image_ref(data, FALSE, "FLUX.2");
 	append_hires_and_upscaler(data);
@@ -483,6 +484,7 @@ static void build_flux3_cmd(GenerationSnapshotData *data)
 	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
 	append_vae(data, TRUE, "FLUX.3", NULL);
 	append_text_encoder(data, "--llm", TRUE, "FLUX.3");
+	append_llm_vision(data, TRUE, "FLUX.3");
 	append_tokenizer(data);
 	append_input_image_ref(data, FALSE, "FLUX.3");
 	append_flow_shift(data);
@@ -500,6 +502,7 @@ static void build_krea2_cmd(GenerationSnapshotData *data)
 	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
 	append_vae(data, TRUE, "Krea-2", NULL);
 	append_text_encoder(data, "--llm", TRUE, "Krea-2");
+	append_llm_vision(data, TRUE, "Krea-2");
 	append_tokenizer(data);
 	// TODO: add extra model option with (--ref-image-args "preset=krea2_ostris_edit").
 	append_input_image_ref(data, FALSE, "Krea-2");
