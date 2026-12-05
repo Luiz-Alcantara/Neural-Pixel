@@ -849,7 +849,10 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 	apply_np_gtk_dd(md, "NP-Tokenizer", "Tokenizer", data->tokenizer_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
 
 	apply_np_int_spin(md, "NP-Steps", "Steps", data->steps_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_int_spin(md, "NP-Batch-Count", "Batch count", data->batch_count_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+
+	// Disable the batch count loading, I think it’s better this way.
+	//apply_np_int_spin(md, "NP-Batch-Count", "Batch count", data->batch_count_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	
 	apply_np_double_spin(md, "NP-CFG-Scale", "CFG scale", "%.1f", data->cfg_spin, TRUE, FALSE, set_widgets, copy_all, l2, n_loaded);
 
 	const char *seed_val_str = png_metadata_get(md, "NP-Seed");

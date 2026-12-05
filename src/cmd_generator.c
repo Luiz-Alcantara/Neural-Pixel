@@ -513,6 +513,25 @@ static void build_krea2_cmd(GenerationSnapshotData *data)
 	append_output_path(data);
 }
 
+static void build_moss_image_cmd(GenerationSnapshotData *data)
+{
+	append_executable_and_mode(data, FALSE);
+	append_base_model(data, "--diffusion-model", "MOSS-Image");
+	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
+	append_vae(data, TRUE, "MOSS-Image", "FLUX.2 VAE");
+	append_text_encoder(data, "--llm", TRUE, "MOSS-Image");
+	// TODO: Test if llm-vision here is working with current sd.cpp commit.
+	append_llm_vision(data, TRUE, "MOSS-Image");
+	append_tokenizer(data);
+	append_input_image_ref(data, TRUE, "MOSS-Image");
+	append_flow_shift(data);
+	append_hires_and_upscaler(data);
+	append_common_generation_args(data, FALSE);
+	append_prompts(data);
+	append_backend_args(data);
+	append_output_path(data);
+}
+
 static void build_qwen2_1_cmd(GenerationSnapshotData *data)
 {
 	append_executable_and_mode(data, FALSE);
@@ -664,6 +683,9 @@ gboolean gen_sd_string(GenerationSnapshotData *data)
 			break;
 		case MODEL_FAMILY_KREA2:
 			build_krea2_cmd(data);
+			break;
+		case MODEL_FAMILY_MOSS_IMAGE:
+			build_moss_image_cmd(data);
 			break;
 		case MODEL_FAMILY_QWEN_IMAGE_2_1:
 			build_qwen2_1_cmd(data);
