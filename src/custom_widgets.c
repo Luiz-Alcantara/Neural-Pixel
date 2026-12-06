@@ -73,11 +73,11 @@ GtkWidget *gen_checkpoint_dd(const char* path, GString *dd_item_str, GtkWidget *
 	g_object_unref(fact);
 
 	start_pos = check_gtk_list_contains_item(my_list, dd_item_str->str);
-	if (start_pos == 0 && strcmp(dd_item_str->str, "None") != 0) g_string_assign(dd_item_str, "None");
+	if (start_pos < 1 && strcmp(dd_item_str->str, "None") != 0) g_string_assign(dd_item_str, "None");
 
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), start_pos);
-	gtk_button_set_label (GTK_BUTTON(gen_btn), start_pos == 0 ? "Select a checkpoint first." : "Add to Queue");
-	gtk_widget_set_sensitive(GTK_WIDGET(gen_btn), start_pos == 0 ? FALSE : TRUE);
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(dd),  start_pos > 0 ? start_pos : 0);
+	gtk_button_set_label(GTK_BUTTON(gen_btn), start_pos > 0 ? "Add to Queue" : "Select a checkpoint first.");
+	gtk_widget_set_sensitive(GTK_WIDGET(gen_btn), start_pos > 0 ? TRUE : FALSE);
 
 	g_signal_connect(dd, "notify::selected-item", G_CALLBACK(enforce_checkpoint), gen_btn);
 
@@ -118,9 +118,9 @@ GtkWidget *gen_models_dd(const char* path, GString *dd_item_str)
 	g_object_unref(fact);
 
 	start_pos = check_gtk_list_contains_item(my_list, dd_item_str->str);
-	if (start_pos == 0 && strcmp(dd_item_str->str, "None") != 0) g_string_assign(dd_item_str, "None");
+	if (start_pos < 1 && strcmp(dd_item_str->str, "None") != 0) g_string_assign(dd_item_str, "None");
 
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), start_pos);
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), start_pos > 0 ? start_pos : 0);
 
 	return dd;
 }

@@ -532,6 +532,8 @@ static gboolean set_dropdown_from_gtk_list(GtkWidget *dd, const char *value)
 		if (idx >= 0) {
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), (guint)idx);
 			return TRUE;
+		} else {
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), 0);
 		}
 	}
 	return FALSE;
