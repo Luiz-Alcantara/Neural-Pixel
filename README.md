@@ -22,7 +22,7 @@ Neural Pixel is a fast, Vulkan-powered image generation tool that runs on almost
 ## Compatibility
 
 - Neural Pixel supports leading image generation models such as SDXL and FLUX, plus a broad range of community models, extensions, and runtimes.
-- For more information about `ADetailer` and how to convert the files, check [this](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/adetailer.md).
+- For more information about `ADetailer` and how to convert the files, check [this](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/models/adetailer.md).
 - By default, the release ZIP packages include support for Vulkan and CPU inference only.
 - No video support at the moment.
 - See [docs](./docs/compatibility.md) for the full list of supported models, features, formats, platforms, and backends.
@@ -119,7 +119,7 @@ To build on Windows follow [Windows Build](./docs/windows_build.md).
 
 ## Build Stable-Diffusion.cpp
 
-To build sd.cpp follow the instructions on its github page: [Stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp).
+To build sd.cpp follow the instructions on its github page: [Stable-diffusion.cpp build](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/build.md).
 
 ## To contributors
 
