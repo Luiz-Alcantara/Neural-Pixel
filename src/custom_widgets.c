@@ -133,13 +133,17 @@ GtkWidget *gen_const_dd(const char** items, int *def_item)
 	return dd;
 }
 
-GtkWidget *gen_visibility_toggle_button(const char *btn_text, const char *css_class_str, GtkWidget *wgt)
+GtkWidget *gen_visibility_toggle_button(const char *btn_text, const char *css_class_str, GtkWidget *wgt, const char *cache_key, int *state_bool)
 {
 	GtkWidget *btn = gtk_button_new();
 	gtk_widget_add_css_class(btn, "custom_btn");
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, SMALL_SPACING);
 	gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+
+	if (state_bool != NULL) {
+		gtk_widget_set_visible(wgt, *state_bool == ENABLED_OPT);
+	}
 
 	gboolean is_visible = gtk_widget_get_visible(wgt);
 	const char *icon_name = is_visible ? "pan-down-symbolic" : "pan-end-symbolic";
@@ -154,6 +158,12 @@ GtkWidget *gen_visibility_toggle_button(const char *btn_text, const char *css_cl
 	gtk_button_set_child(GTK_BUTTON(btn), box);
 
 	g_object_set_data(G_OBJECT(btn), "toggle-icon", icon);
+	if (cache_key != NULL) {
+		g_object_set_data_full(G_OBJECT(btn), "cache-key", g_strdup(cache_key), g_free);
+	}
+	if (state_bool != NULL) {
+		g_object_set_data(G_OBJECT(btn), "state-bool", state_bool);
+	}
 	g_signal_connect(btn, "clicked", G_CALLBACK(toggle_wgt_visibility), wgt);
 	return btn;
 }

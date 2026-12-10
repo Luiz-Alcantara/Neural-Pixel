@@ -1261,16 +1261,31 @@ void toggle_sound_btn_cb(GtkButton *btn, gpointer user_data)
 	if (app_data) app_data->sound_bool = enabled ? ENABLED_OPT : DISABLED_OPT;
 
 	gtk_button_set_icon_name(btn, enabled ? "audio-volume-high-symbolic" : "audio-volume-muted-symbolic");
-	update_cache_bool("sound_bool", enabled);
+	update_prefs_cache_bool("sound_bool", enabled);
+}
+
+void toggle_verbose_check_cb(GtkCheckButton *btn, gpointer user_data)
+{
+	AppStartData *app_data = user_data;
+	gboolean enabled = gtk_check_button_get_active(btn);
+
+	if (app_data) app_data->verbose_bool = enabled ? ENABLED_OPT : DISABLED_OPT;
+	update_prefs_cache_bool("verbose_bool", enabled);
 }
 
 void toggle_wgt_visibility(GtkButton *btn, gpointer user_data)
 {
 	GtkWidget *wgt = GTK_WIDGET(user_data);
-	gboolean is_visible = gtk_widget_get_visible(wgt);
+	gboolean new_visible = !gtk_widget_get_visible(wgt);
 
-	gtk_widget_set_visible(wgt, !is_visible);
+	gtk_widget_set_visible(wgt, new_visible);
 
 	GtkImage *icon = g_object_get_data(G_OBJECT(btn), "toggle-icon");
-	gtk_image_set_from_icon_name(icon, !is_visible ? "pan-down-symbolic" : "pan-end-symbolic");
+	gtk_image_set_from_icon_name(icon, new_visible ? "pan-down-symbolic" : "pan-end-symbolic");
+
+	int *state_bool = g_object_get_data(G_OBJECT(btn), "state-bool");
+	if (state_bool != NULL) *state_bool = new_visible ? ENABLED_OPT : DISABLED_OPT;
+
+	const char *cache_key = g_object_get_data(G_OBJECT(btn), "cache-key");
+	if (cache_key != NULL) update_prefs_cache_bool(cache_key, new_visible);
 }

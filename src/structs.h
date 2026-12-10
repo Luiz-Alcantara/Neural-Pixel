@@ -39,6 +39,14 @@ typedef struct {
 	int update_cache_bool;
 	int sound_bool;
 	int verbose_bool;
+	int img2img_expanded_bool;
+	int detector_pos_expanded_bool;
+	int detector_neg_expanded_bool;
+	int pos_expanded_bool;
+	int neg_expanded_bool;
+	int model_adapters_expanded_bool;
+	int addons_expanded_bool;
+	int extra_opts_expanded_bool;
 	int chroma_dit_mask_bool;
 	int qwen_zero_cond_t_bool;
 	int qwen_2_turbo_sigma_preset_bool;
@@ -115,7 +123,6 @@ typedef struct {
 	GtkWidget *qwen_zero_cond_t_check;
 	GtkWidget *taesd_check;
 	GtkWidget *update_cache_check;
-	GtkWidget *verbose_check;
 	GtkWidget *width_dd;
 	GtkWidget *height_dd;
 	GtkWidget *sampler_dd;
@@ -213,7 +220,6 @@ typedef struct {
 	gboolean qwen_zero_cond_t_enabled;
 	gboolean taesd_enabled;
 	gboolean update_cache_enabled;
-	gboolean verbose_enabled;
 	gint *preview_image_index;
 	GPtrArray *preview_image_files;
 	GPtrArray *sd_cmd_array;
@@ -500,7 +506,7 @@ typedef struct {
 	int n_current_upscale;
 	int *total_time;
 	int *sdpid;
-	gboolean verbose_enabled;
+	int *verbose_bool;
 	GtkWidget *generation_label;
 	GtkWidget *button;
 	GtkWidget *win;
@@ -509,7 +515,7 @@ typedef struct {
 } SDProcessOutputData;
 
 typedef struct {
-	gboolean verbose_enabled;
+	int *verbose_bool;
 	GtkWidget *win;
 	int *sdpid;
 	GDataInputStream *err_pipe_stream;

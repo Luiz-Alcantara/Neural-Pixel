@@ -29,6 +29,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	AppStartData *app_data = user_data;
 	load_cache(user_data);
+	load_prefs_cache(user_data);
 	set_toast_sound_enabled(app_data->sound_bool == ENABLED_OPT);
 	
 	PreviewImageData *preview_d;
@@ -358,9 +359,8 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_box_set_homogeneous (GTK_BOX (box_img2img), FALSE);
 
 	box_img2img_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, SMALL_SPACING);
-	gtk_widget_set_visible(box_img2img_inner, FALSE);
 
-	img2img_visibility_toggle_btn = gen_visibility_toggle_button("Image to Image", "param_label", box_img2img_inner);
+	img2img_visibility_toggle_btn = gen_visibility_toggle_button("Image to Image", "param_label", box_img2img_inner, "img2img_expanded_bool", &app_data->img2img_expanded_bool);
 	gtk_box_append (GTK_BOX (box_img2img), img2img_visibility_toggle_btn);
 
 	gtk_box_append (GTK_BOX (box_img2img), box_img2img_inner);
@@ -439,7 +439,6 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_size_request(detector_pos_scr, -1, 250);
 	gtk_widget_set_margin_end (detector_pos_scr, MEDIUM_SPACING);
 	gtk_widget_set_margin_start (detector_pos_scr, MEDIUM_SPACING);
-	gtk_widget_set_visible(detector_pos_scr, FALSE);
 	
 	detector_pos_tv = gtk_text_view_new ();
 	gtk_widget_add_css_class(detector_pos_tv, "custom_entry");
@@ -455,7 +454,7 @@ app_activate (GApplication *app, gpointer user_data)
 	
 	gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (detector_pos_scr), detector_pos_tv);
 
-	detector_pp_visibility_toggle_btn = gen_visibility_toggle_button("ADetailer Positive Prompt (Optional)", "pos_prompt_label", detector_pos_scr);
+	detector_pp_visibility_toggle_btn = gen_visibility_toggle_button("ADetailer Positive Prompt (Optional)", "pos_prompt_label", detector_pos_scr, "detector_pos_expanded_bool", &app_data->detector_pos_expanded_bool);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(detector_pp_visibility_toggle_btn),
 		"Leave empty to reuse the main prompt and active adapters.");
 	gtk_widget_set_margin_end (detector_pp_visibility_toggle_btn, MEDIUM_SPACING);
@@ -469,7 +468,6 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_size_request(detector_neg_scr, -1, 250);
 	gtk_widget_set_margin_end (detector_neg_scr, MEDIUM_SPACING);
 	gtk_widget_set_margin_start (detector_neg_scr, MEDIUM_SPACING);
-	gtk_widget_set_visible(detector_neg_scr, FALSE);
 
 	detector_neg_tv = gtk_text_view_new ();
 	gtk_widget_add_css_class(detector_neg_tv, "custom_entry");
@@ -485,7 +483,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (detector_neg_scr), detector_neg_tv);
 
-	detector_np_visibility_toggle_btn = gen_visibility_toggle_button("ADetailer Negative Prompt (Optional)", "neg_prompt_label", detector_neg_scr);
+	detector_np_visibility_toggle_btn = gen_visibility_toggle_button("ADetailer Negative Prompt (Optional)", "neg_prompt_label", detector_neg_scr, "detector_neg_expanded_bool", &app_data->detector_neg_expanded_bool);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(detector_np_visibility_toggle_btn),
 		"Leave empty to reuse the main prompt and active adapters.");
 	gtk_widget_set_margin_end (detector_np_visibility_toggle_btn, MEDIUM_SPACING);
@@ -683,7 +681,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (pos_scr), pos_tv);
 
-	pp_visibility_toggle_btn = gen_visibility_toggle_button("Positive Prompt", "pos_prompt_label", pos_scr);
+	pp_visibility_toggle_btn = gen_visibility_toggle_button("Positive Prompt", "pos_prompt_label", pos_scr, "pos_expanded_bool", &app_data->pos_expanded_bool);
 
 	gtk_box_append (GTK_BOX (box_pos_prompt), pp_visibility_toggle_btn);
 	gtk_box_append (GTK_BOX (box_pos_prompt), pos_scr);
@@ -707,7 +705,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (neg_scr), neg_tv);
 
-	np_visibility_toggle_btn = gen_visibility_toggle_button("Negative Prompt", "neg_prompt_label", neg_scr);
+	np_visibility_toggle_btn = gen_visibility_toggle_button("Negative Prompt", "neg_prompt_label", neg_scr, "neg_expanded_bool", &app_data->neg_expanded_bool);
 
 	gtk_box_append (GTK_BOX (box_neg_prompt), np_visibility_toggle_btn);
 	gtk_box_append (GTK_BOX (box_neg_prompt), neg_scr);
@@ -757,11 +755,10 @@ app_activate (GApplication *app, gpointer user_data)
 	box_model_adapters_inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, SMALL_SPACING);
 	gtk_widget_set_margin_end(box_model_adapters_inner, MEDIUM_SPACING);
 	gtk_widget_set_margin_start(box_model_adapters_inner, MEDIUM_SPACING);
-	gtk_widget_set_visible(box_model_adapters_inner, TRUE);
 
 	box_model_adapters_cards = gtk_box_new(GTK_ORIENTATION_VERTICAL, SMALL_SPACING);
 
-	model_adapters_visibility_toggle_btn = gen_visibility_toggle_button("Model Adapters", "param_label", box_model_adapters_inner);
+	model_adapters_visibility_toggle_btn = gen_visibility_toggle_button("Model Adapters", "param_label", box_model_adapters_inner, "model_adapters_expanded_bool", &app_data->model_adapters_expanded_bool);
 	gtk_box_append(GTK_BOX(box_model_adapters), model_adapters_visibility_toggle_btn);
 
 	gtk_box_append(GTK_BOX(box_model_adapters), box_model_adapters_inner);
@@ -812,9 +809,8 @@ app_activate (GApplication *app, gpointer user_data)
 	box_addons_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, SMALL_SPACING);
 	gtk_widget_set_margin_end (box_addons_inner, MEDIUM_SPACING);
 	gtk_widget_set_margin_start (box_addons_inner, MEDIUM_SPACING);
-	gtk_widget_set_visible(box_addons_inner, FALSE);
 
-	addons_visibility_toggle_btn = gen_visibility_toggle_button("Extra Addons", "param_label", box_addons_inner);
+	addons_visibility_toggle_btn = gen_visibility_toggle_button("Extra Addons", "param_label", box_addons_inner, "addons_expanded_bool", &app_data->addons_expanded_bool);
 	gtk_box_append (GTK_BOX (box_addons), addons_visibility_toggle_btn);
 
 	gtk_box_append (GTK_BOX (box_addons), box_addons_inner);
@@ -1312,9 +1308,8 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(box_extra_opts, "inner_box");
 
 	box_extra_opts_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, SMALL_SPACING);
-	gtk_widget_set_visible(box_extra_opts_inner, FALSE);
 
-	extra_opts_visibility_toggle_btn = gen_visibility_toggle_button("Extra Options", "param_label", box_extra_opts_inner);
+	extra_opts_visibility_toggle_btn = gen_visibility_toggle_button("Extra Options", "param_label", box_extra_opts_inner, "extra_opts_expanded_bool", &app_data->extra_opts_expanded_bool);
 	gtk_box_append (GTK_BOX (box_extra_opts), extra_opts_visibility_toggle_btn);
 
 	gtk_box_append (GTK_BOX (box_extra_opts), box_extra_opts_inner);
@@ -1368,7 +1363,8 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(verbose_check, "custom_check");
 	gtk_widget_set_halign(verbose_check, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(verbose_check, GTK_ALIGN_CENTER);
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(verbose_check), app_data->verbose_bool == 1 ? TRUE : FALSE);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(verbose_check), app_data->verbose_bool == ENABLED_OPT ? TRUE : FALSE);
+	g_signal_connect(verbose_check, "toggled", G_CALLBACK(toggle_verbose_check_cb), app_data);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(verbose_check), "Print verbose on terminal.");
 	gtk_box_append (GTK_BOX (box_extra_opts_col2), verbose_check);
 
@@ -2195,7 +2191,6 @@ app_activate (GApplication *app, gpointer user_data)
 	gen_d->qwen_zero_cond_t_check = qwen_zero_cond_t_check;
 	gen_d->taesd_check = taesd_check;
 	gen_d->update_cache_check = update_cache_check;
-	gen_d->verbose_check = verbose_check;
 	gen_d->width_dd = width_dd;
 	gen_d->height_dd = height_dd;
 	gen_d->sampler_dd = sampler_dd;

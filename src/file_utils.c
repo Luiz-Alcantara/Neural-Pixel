@@ -10,6 +10,8 @@
 #include "file_utils.h"
 #include "str_utils.h"
 
+static GDir *check_create_dir(const char *path, GError **error);
+
 static gboolean write_default_text_file(const char *file_path, const char *content, gboolean append_newline, GError **error)
 {
 	FILE *f = g_fopen(file_path, "wb");
@@ -59,7 +61,7 @@ static gboolean create_default_files(const char *file_path, GError **error)
 	}
 
 	if (g_str_has_prefix(file_path, ".cache/")) {
-		GDir *cd = g_dir_open(".cache", 0, error);
+		GDir *cd = check_create_dir(".cache", error);
 		if (cd == NULL) return FALSE;
 		g_dir_close(cd);
 
@@ -83,8 +85,8 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			return write_default_text_file(".cache/detector_np_cache", DETECTOR_NEGATIVE_PROMPT, FALSE, error);
 		}
 
-		if (strcmp(file_path, ".cache/np_cache.ini") == 0) {
-			FILE *cf = g_fopen(".cache/np_cache.ini", "wb");
+		if (strcmp(file_path, CACHE_FILE_PATH) == 0) {
+			FILE *cf = g_fopen(CACHE_FILE_PATH, "wb");
 			if (cf == NULL) {
 				int errsv = errno;
 				g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errsv), "Failed to create '%s': %s.", file_path, g_strerror(errsv));
@@ -128,8 +130,6 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "mmap_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "taesd_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "update_cache_bool=%d\n", ENABLED_OPT);
-			fprintf(cf, "sound_bool=%d\n", ENABLED_OPT);
-			fprintf(cf, "verbose_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "chroma_dit_mask_bool=%d\n", ENABLED_OPT);
 			fprintf(cf, "qwen_zero_cond_t_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "qwen_2_turbo_sigma_preset_bool=%d\n", DISABLED_OPT);
@@ -165,6 +165,38 @@ static gboolean create_default_files(const char *file_path, GError **error)
 
 			return TRUE;
 		}
+
+		if (strcmp(file_path, PREFS_CACHE_FILE_PATH) == 0) {
+			FILE *pf = g_fopen(PREFS_CACHE_FILE_PATH, "wb");
+			if (pf == NULL) {
+				int errsv = errno;
+				g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errsv), "Failed to create '%s': %s.", file_path, g_strerror(errsv));
+				return FALSE;
+			}
+
+			fprintf(pf, "sound_bool=%d\n", ENABLED_OPT);
+			fprintf(pf, "verbose_bool=%d\n", DISABLED_OPT);
+			fprintf(pf, "img2img_expanded_bool=%d\n", DISABLED_OPT);
+			fprintf(pf, "detector_pos_expanded_bool=%d\n", DISABLED_OPT);
+			fprintf(pf, "detector_neg_expanded_bool=%d\n", DISABLED_OPT);
+			fprintf(pf, "pos_expanded_bool=%d\n", ENABLED_OPT);
+			fprintf(pf, "neg_expanded_bool=%d\n", ENABLED_OPT);
+			fprintf(pf, "model_adapters_expanded_bool=%d\n", ENABLED_OPT);
+			fprintf(pf, "addons_expanded_bool=%d\n", DISABLED_OPT);
+			fprintf(pf, "extra_opts_expanded_bool=%d\n", DISABLED_OPT);
+
+			gboolean write_failed = (ferror(pf) != 0);
+			int write_err = write_failed ? errno : 0;
+			int close_res = fclose(pf);
+
+			if (write_failed || close_res != 0) {
+				int errsv = write_failed ? write_err : errno;
+				g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errsv), "Failed to write '%s': %s.", file_path, g_strerror(errsv));
+				return FALSE;
+			}
+
+			return TRUE;
+		}
 	}
 
 	g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOENT, "No default template defined for '%s'.", file_path);
@@ -189,7 +221,11 @@ int check_file_exists(const char *filename, int is_text_file)
 	if (filename == NULL || filename[0] == '\0') return 0;
 
 	if (g_file_test(filename, G_FILE_TEST_IS_REGULAR)) {
-		if (is_text_file == 1 && strcmp(filename, ".cache/pp_cache") == 0 && is_file_empty(filename) == 1) {
+		if (is_text_file == 1 &&
+		(strcmp(filename, ".cache/pp_cache") == 0 ||
+		strcmp(filename, CACHE_FILE_PATH) == 0 ||
+		strcmp(filename, PREFS_CACHE_FILE_PATH) == 0) &&
+		is_file_empty(filename) == 1) {
 			GError *err = NULL;
 			if (!create_default_files(filename, &err)) {
 				if (err != NULL) {

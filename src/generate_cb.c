@@ -85,7 +85,7 @@ static void handle_stderr(GObject* stream_obj, GAsyncResult* res, gpointer user_
 		g_printerr("Error reading line: %s\n", error->message);
 		g_error_free(error);
 	} else if (err_string) {
-		if (data->verbose_enabled) {
+		if (data->verbose_bool && *data->verbose_bool == ENABLED_OPT) {
 			printf("%s\n", err_string);
 		}
 		
@@ -185,7 +185,7 @@ static void show_progress(GObject* stream_obj, GAsyncResult* res, gpointer user_
 				char *line = g_strndup(buf, end_index);
 				
 				// Avoid "unused lora tensor" span
-				if (data->verbose_enabled && strstr(line, "[W] unused lora tensor") == NULL) printf("%s\n", line);
+				if (data->verbose_bool && *data->verbose_bool == ENABLED_OPT && strstr(line, "[W] unused lora tensor") == NULL) printf("%s\n", line);
 
 				const char *lora_error_prefix = "[W] can not found lora ";
 				const char *lora_error_start = strstr(line, lora_error_prefix);
@@ -346,7 +346,7 @@ static void show_progress(GObject* stream_obj, GAsyncResult* res, gpointer user_
 				char *final_string = raw_string;
 				
 				if (final_string) {
-					if (data->verbose_enabled)
+					if (data->verbose_bool && *data->verbose_bool == ENABLED_OPT)
 					printf("%s\n", final_string);
 					
 					const char *last_pipe = strrchr(final_string, '|');
@@ -677,7 +677,7 @@ static void start_generation(gpointer user_data)
 		output_d->is_hires_fix = 0;
 		output_d->is_upscaling = 0;
 		output_d->n_current_upscale = 0;
-		output_d->verbose_enabled = data->verbose_enabled;
+		output_d->verbose_bool = &data->app_data->verbose_bool;
 		output_d->total_time = &data->app_data->total_time;
 		output_d->sdpid = data->sdpid;
 		output_d->generation_label = data->generation_label;
@@ -687,7 +687,7 @@ static void start_generation(gpointer user_data)
 		output_d->stdout_string = g_string_new("");
 		
 		SDProcessErrorData *error_d = g_new0 (SDProcessErrorData, 1);
-		error_d->verbose_enabled = data->verbose_enabled;
+		error_d->verbose_bool = &data->app_data->verbose_bool;
 		error_d->win = data->win;
 		error_d->sdpid = data->sdpid;
 		error_d->err_pipe_stream = data_err_stream;
@@ -737,7 +737,6 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->qwen_zero_cond_t_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->qwen_zero_cond_t_check));
 	snapshot_data->taesd_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->taesd_check));
 	snapshot_data->update_cache_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->update_cache_check));
-	snapshot_data->verbose_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->verbose_check));
 
 	GtkTextBuffer *detector_pos_tb = data->detector_pos_p;
 	GtkTextIter dpsi;

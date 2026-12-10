@@ -718,7 +718,7 @@ gboolean gen_sd_string(GenerationSnapshotData *data)
 		update_cache(data);
 	}
 
-	if (data->verbose_enabled && data->sd_cmd_array != NULL) {
+	if (data->app_data && data->app_data->verbose_bool == ENABLED_OPT && data->sd_cmd_array != NULL) {
 		char *final_cmd = g_strjoinv(" ", (char **)data->sd_cmd_array->pdata);
 		g_print("Executing: %s\n", final_cmd);
 		g_free(final_cmd);
