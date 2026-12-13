@@ -130,7 +130,10 @@ static void preview_load_current_image(PreviewImageData *data, gboolean update_l
 		gtk_button_set_icon_name(GTK_BUTTON(data->hide_img_btn), "view-reveal-symbolic");
 	}
 
-	if (update_label) update_preview_label(data);
+	if (update_label) {
+		update_preview_label(data);
+		update_preview_metadata(data);
+	}
 
 	if (data->image_files->len == 0) {
 		gtk_picture_set_filename(GTK_PICTURE(data->image_widget), DEFAULT_IMG_PATH);

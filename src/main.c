@@ -218,8 +218,10 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *box_status, *generation_label, *queue_size_label;
 	GtkWidget *box_stop_buttons, *sd_halt_btn, *cancel_all_btn;
 
-	GtkWidget *box_right, *boxr_img, *boxr_bottom_bar, *boxr_bottom_left_box, *boxr_bottom_right_box;
+	GtkWidget *box_right, *boxr_img, *boxr_img_overlay, *boxr_bottom_bar, *boxr_bottom_left_box, *boxr_bottom_right_box;
 	GtkWidget *preview_img;
+	GtkWidget *preview_info_btn, *preview_info_popover, *preview_info_box;
+	GtkWidget *preview_info_load_btn, *preview_info_scr, *preview_info_list_box;
 	GtkWidget *prev_10_img_button, *prev_img_button, *img_index_label, *next_img_button, *next_10_img_button;
 	GtkWidget *copy_info_to_clipboard_btn;
 	GtkWidget *copy_opts_popover, *copy_opts_box;
@@ -1819,6 +1821,11 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_controller (boxr_img, preview_box_scroll);
 	
 	gtk_box_append (GTK_BOX (box_right), boxr_img);
+
+	boxr_img_overlay = gtk_overlay_new();
+	gtk_widget_set_hexpand(boxr_img_overlay, TRUE);
+	gtk_widget_set_vexpand(boxr_img_overlay, TRUE);
+	gtk_box_append(GTK_BOX(boxr_img), boxr_img_overlay);
 	
 	if (app_data->preview_image_files->len > 0) {
 		preview_img = gtk_picture_new_for_filename
@@ -1829,7 +1836,42 @@ app_activate (GApplication *app, gpointer user_data)
 		(DEFAULT_IMG_PATH);
 	}
 	gtk_picture_set_content_fit(GTK_PICTURE(preview_img), GTK_CONTENT_FIT_CONTAIN);
-	gtk_box_append (GTK_BOX (boxr_img), preview_img);
+	gtk_overlay_set_child(GTK_OVERLAY(boxr_img_overlay), preview_img);
+
+	preview_info_btn = gtk_menu_button_new();
+	gtk_widget_add_css_class(preview_info_btn, "custom_menu_btn");
+	gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(preview_info_btn), "dialog-information-symbolic");
+	gtk_widget_set_tooltip_text(preview_info_btn, "Show image metadata.");
+	gtk_widget_set_halign(preview_info_btn, GTK_ALIGN_END);
+	gtk_widget_set_valign(preview_info_btn, GTK_ALIGN_END);
+	gtk_widget_set_margin_bottom(preview_info_btn, MEDIUM_SPACING);
+	gtk_widget_set_margin_end(preview_info_btn, MEDIUM_SPACING);
+	gtk_overlay_add_overlay(GTK_OVERLAY(boxr_img_overlay), preview_info_btn);
+
+	preview_info_popover = gtk_popover_new();
+	gtk_popover_set_autohide(GTK_POPOVER(preview_info_popover), FALSE);
+	gtk_popover_set_position(GTK_POPOVER(preview_info_popover), GTK_POS_TOP);
+
+	preview_info_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, MEDIUM_SPACING);
+	gtk_widget_add_css_class(preview_info_box, "inner_box");
+	gtk_widget_set_size_request(preview_info_box, 420, -1);
+
+	preview_info_load_btn = gtk_button_new_with_label("Load Metadata");
+	gtk_widget_add_css_class(preview_info_load_btn, "custom_btn");
+	gtk_widget_set_tooltip_text(preview_info_load_btn, "Load prompt and generation parameters from the displayed image.");
+	gtk_box_append(GTK_BOX(preview_info_box), preview_info_load_btn);
+
+	preview_info_scr = gtk_scrolled_window_new();
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(preview_info_scr), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(preview_info_scr), 500);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(preview_info_scr), TRUE);
+
+	preview_info_list_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, LARGE_SPACING);
+	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(preview_info_scr), preview_info_list_box);
+	gtk_box_append(GTK_BOX(preview_info_box), preview_info_scr);
+
+	gtk_popover_set_child(GTK_POPOVER(preview_info_popover), preview_info_box);
+	gtk_menu_button_set_popover(GTK_MENU_BUTTON(preview_info_btn), preview_info_popover);
 	
 	//Set Box Right Button bar bottom
 	boxr_bottom_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, ZERO_SPACING);
@@ -2060,6 +2102,7 @@ app_activate (GApplication *app, gpointer user_data)
 	preview_d->main_overlay = main_overlay;
 	preview_d->image_widget = preview_img;
 	preview_d->img_index_label = img_index_label;
+	preview_d->metadata_list_box = preview_info_list_box;
 
 	GError *empty_tex_err = NULL;
 	preview_d->empty_texture = gdk_texture_new_from_filename(EMPTY_IMG_PATH, &empty_tex_err);
@@ -2079,6 +2122,8 @@ app_activate (GApplication *app, gpointer user_data)
 
 	g_object_set_data(G_OBJECT(preview_img), "preview-data", preview_d);
 	g_object_add_weak_pointer(G_OBJECT(preview_img), (gpointer *)&preview_d->image_widget);
+	g_object_add_weak_pointer(G_OBJECT(preview_info_list_box), (gpointer *)&preview_d->metadata_list_box);
+	update_preview_metadata(preview_d);
 
 	g_signal_connect (prev_10_img_button, "clicked", G_CALLBACK (navigate_10_img_prev), preview_d);
 	g_signal_connect (prev_img_button, "clicked", G_CALLBACK (navigate_img_prev), preview_d);
@@ -2137,6 +2182,7 @@ app_activate (GApplication *app, gpointer user_data)
 	g_signal_connect(copy_np_btn, "clicked", G_CALLBACK(load_from_img_preview), load_png_info_d);
 	g_signal_connect (load_from_img_btn, "clicked", G_CALLBACK (load_from_img_btn_cb), load_png_info_d);
 	g_signal_connect (load_from_current_btn, "clicked", G_CALLBACK (load_from_img_preview), load_png_info_d);
+	g_signal_connect (preview_info_load_btn, "clicked", G_CALLBACK (load_from_img_preview), load_png_info_d);
 	g_signal_connect (load_from_img_btn, "destroy", G_CALLBACK (on_load_from_img_btn_destroy), load_png_info_d);
 	g_signal_connect (show_favorites_btn, "clicked", G_CALLBACK (show_favorites_manager), load_png_info_d);
 	

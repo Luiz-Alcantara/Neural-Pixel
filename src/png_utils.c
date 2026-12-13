@@ -24,7 +24,8 @@ typedef enum {
 	METADATA_TASK_LOAD_WIDGETS = 0,
 	METADATA_TASK_COPY_ALL = 1,
 	METADATA_TASK_COPY_POSITIVE = 2,
-	METADATA_TASK_COPY_NEGATIVE = 3
+	METADATA_TASK_COPY_NEGATIVE = 3,
+	METADATA_TASK_EXTRACT_FIELDS = 4
 } MetadataTask;
 
 #if GTK_CHECK_VERSION(4, 10, 0)
@@ -505,11 +506,21 @@ static gboolean parse_double_exact(const char *str, double *out_val)
 	return TRUE;
 }
 
-static void append_formatted_double(GString *dst, const char *label, const char *fmt, double value)
+static void record_metadata_field(GString *dst, PNGMDData *fields, const char *label, const char *value)
+{
+	if (!label || !value || value[0] == '\0') return;
+	if (fields != NULL) {
+		png_metadata_add(fields, label, g_strdup(value));
+	} else if (dst != NULL) {
+		g_string_append_printf(dst, "%s: %s\n", label, value);
+	}
+}
+
+static void append_formatted_double(GString *dst, PNGMDData *fields, const char *label, const char *fmt, double value)
 {
 	char num_buf[G_ASCII_DTOSTR_BUF_SIZE];
 	g_ascii_formatd(num_buf, sizeof(num_buf), fmt, value);
-	g_string_append_printf(dst, "%s: %s\n", label, num_buf);
+	record_metadata_field(dst, fields, label, num_buf);
 }
 
 static gboolean set_dropdown_from_const_list(GtkWidget *dd, const char *const *list, const char *value)
@@ -691,7 +702,7 @@ static PNGMDData *read_png_text_chunks(const char *path, const char **err_msg)
 
 static void apply_np_gtk_dd(const PNGMDData *md, const char *key, const char *copy_label,
 	GtkWidget *dd, gboolean skip_none_in_copy, gboolean set_widgets, gboolean copy_all,
-	GString *l2, int *n_loaded)
+	GString *l2, PNGMDData *fields, int *n_loaded)
 {
 	const char *val = png_metadata_get(md, key);
 	if (!val || val[0] == '\0') return;
@@ -704,14 +715,14 @@ static void apply_np_gtk_dd(const PNGMDData *md, const char *key, const char *co
 		}
 	} else if (copy_all) {
 		if (!skip_none_in_copy || g_strcmp0(val, OPTIONAL_ITEMS) != 0) {
-			g_string_append_printf(l2, "%s: %s\n", copy_label, val);
+			record_metadata_field(l2, fields, copy_label, val);
 		}
 	}
 }
 
 static void apply_np_const_dd(const PNGMDData *md, const char *key, const char *copy_label,
 	GtkWidget *dd, const char *const *list, gboolean skip_disabled_in_copy,
-	gboolean set_widgets, gboolean copy_all, GString *l2, int *n_loaded)
+	gboolean set_widgets, gboolean copy_all, GString *l2, PNGMDData *fields, int *n_loaded)
 {
 	const char *val = png_metadata_get(md, key);
 	if (!val || val[0] == '\0') return;
@@ -724,14 +735,14 @@ static void apply_np_const_dd(const PNGMDData *md, const char *key, const char *
 		}
 	} else if (copy_all) {
 		if (!skip_disabled_in_copy || g_strcmp0(val, "Disabled") != 0) {
-			g_string_append_printf(l2, "%s: %s\n", copy_label, val);
+			record_metadata_field(l2, fields, copy_label, val);
 		}
 	}
 }
 
 static void apply_np_int_spin(const PNGMDData *md, const char *key, const char *copy_label,
 	GtkWidget *spin, gboolean include_in_copy, gboolean set_widgets, gboolean copy_all,
-	GString *l2, int *n_loaded)
+	GString *l2, PNGMDData *fields, int *n_loaded)
 {
 	const char *val = png_metadata_get(md, key);
 	if (!val || val[0] == '\0') return;
@@ -746,13 +757,15 @@ static void apply_np_int_spin(const PNGMDData *md, const char *key, const char *
 		gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), int_val);
 		(*n_loaded)++;
 	} else if (copy_all && include_in_copy) {
-		g_string_append_printf(l2, "%s: %d\n", copy_label, int_val);
+		char num_buf[32];
+		g_snprintf(num_buf, sizeof(num_buf), "%d", int_val);
+		record_metadata_field(l2, fields, copy_label, num_buf);
 	}
 }
 
 static void apply_np_double_spin(const PNGMDData *md, const char *key, const char *copy_label,
 	const char *fmt, GtkWidget *spin, gboolean include_in_copy, gboolean skip_nonpositive_in_copy,
-	gboolean set_widgets, gboolean copy_all, GString *l2, int *n_loaded)
+	gboolean set_widgets, gboolean copy_all, GString *l2, PNGMDData *fields, int *n_loaded)
 {
 	const char *val = png_metadata_get(md, key);
 	if (!val || val[0] == '\0') return;
@@ -767,14 +780,16 @@ static void apply_np_double_spin(const PNGMDData *md, const char *key, const cha
 		gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), dbl_val);
 		(*n_loaded)++;
 	} else if (copy_all && include_in_copy && (!skip_nonpositive_in_copy || dbl_val > 0.0)) {
-		append_formatted_double(l2, copy_label, fmt, dbl_val);
+		append_formatted_double(l2, fields, copy_label, fmt, dbl_val);
 	}
 }
 
-static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadPNGData *data,GString *l2, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
+static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadPNGData *data, GString *l2, PNGMDData *fields, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
 {
 	gboolean set_widgets = (copy_info == METADATA_TASK_LOAD_WIDGETS);
+	gboolean extract_fields = (copy_info == METADATA_TASK_EXTRACT_FIELDS);
 	gboolean copy_all = (copy_info == METADATA_TASK_COPY_ALL);
+	gboolean collect_all = (copy_all || extract_fields);
 	gboolean copy_pp = (copy_info == METADATA_TASK_COPY_POSITIVE || copy_all);
 	gboolean copy_np = (copy_info == METADATA_TASK_COPY_NEGATIVE || copy_all);
 
@@ -793,7 +808,7 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 		}
 	}
 
-	if ((set_widgets || copy_pp) && pos_prompt != NULL) {
+	if ((set_widgets || copy_pp || extract_fields) && pos_prompt != NULL) {
 		if (set_widgets && data->pos_tb) {
 			GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
 			char *p2 = extract_adapters_from_prompt(adapters_box,
@@ -804,6 +819,8 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 			(*n_loaded)++;
 			g_free(p2);
 			g_free(pprompt);
+		} else if (extract_fields) {
+			record_metadata_field(NULL, fields, "Positive Prompt", pos_prompt);
 		} else if (copy_all) {
 			if (pos_prompt[0] != '\0') {
 				g_string_append_printf(l2, "Prompt: %s\n", pos_prompt);
@@ -814,7 +831,7 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 		}
 	}
 
-	if ((set_widgets || copy_np) && neg_prompt != NULL) {
+	if ((set_widgets || copy_np || extract_fields) && neg_prompt != NULL) {
 		if (set_widgets && data->neg_tb) {
 			GtkBox *adapters_box = data->box_model_adapters_cards ? GTK_BOX(data->box_model_adapters_cards) : NULL;
 			char *nprompt = extract_adapters_from_prompt(adapters_box,
@@ -822,6 +839,8 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 			gtk_text_buffer_set_text(data->neg_tb, nprompt ? nprompt : "", -1);
 			(*n_loaded)++;
 			g_free(nprompt);
+		} else if (extract_fields) {
+			record_metadata_field(NULL, fields, "Negative Prompt", neg_prompt);
 		} else if (copy_all) {
 			if (neg_prompt[0] != '\0') {
 				g_string_append_printf(l2, "Negative Prompt: %s\n", neg_prompt);
@@ -832,30 +851,30 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 		}
 	}
 
-	if (!set_widgets && !copy_all) return;
+	if (!set_widgets && !collect_all) return;
 
 	const char *cnet_val = png_metadata_get(md, "NP-CNet");
 	const char *hires_upscaler_val = png_metadata_get(md, "NP-Hires-Upscaler");
 	gboolean has_cnet = (cnet_val != NULL && cnet_val[0] != '\0' && g_strcmp0(cnet_val, OPTIONAL_ITEMS) != 0);
 	gboolean has_hires = (hires_upscaler_val != NULL && hires_upscaler_val[0] != '\0' && g_strcmp0(hires_upscaler_val, "Disabled") != 0);
 
-	apply_np_gtk_dd(md, "NP-Checkpoint", "Checkpoint", data->checkpoint_dd, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_const_dd(md, "NP-Model-Family", "Model Family", data->checkpoint_family_dd, LIST_MODEL_FAMILIES, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-VAE", "VAE", data->vae_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-CNet", "ControlNet", data->cnet_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-Upscaler", "Upscaler", data->upscaler_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-Clip-l", "Clip_l", data->clip_l_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-Clip-g", "Clip_g", data->clip_g_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-Text-Enc", "Text Encoder", data->text_enc_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-LLM-Vision", "LLM Vision", data->llm_vision_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_gtk_dd(md, "NP-Tokenizer", "Tokenizer", data->tokenizer_dd, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_gtk_dd(md, "NP-Checkpoint", "Checkpoint", data->checkpoint_dd, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_const_dd(md, "NP-Model-Family", "Model Family", data->checkpoint_family_dd, LIST_MODEL_FAMILIES, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-VAE", "VAE", data->vae_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-CNet", "ControlNet", data->cnet_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-Upscaler", "Upscaler", data->upscaler_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-Clip-l", "Clip_l", data->clip_l_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-Clip-g", "Clip_g", data->clip_g_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-Text-Enc", "Text Encoder", data->text_enc_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-LLM-Vision", "LLM Vision", data->llm_vision_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_gtk_dd(md, "NP-Tokenizer", "Tokenizer", data->tokenizer_dd, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
 
-	apply_np_int_spin(md, "NP-Steps", "Steps", data->steps_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_int_spin(md, "NP-Steps", "Steps", data->steps_spin, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
 
 	// Disable the batch count loading, I think it’s better this way.
-	//apply_np_int_spin(md, "NP-Batch-Count", "Batch count", data->batch_count_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
+	//apply_np_int_spin(md, "NP-Batch-Count", "Batch count", data->batch_count_spin, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
 	
-	apply_np_double_spin(md, "NP-CFG-Scale", "CFG scale", "%.1f", data->cfg_spin, TRUE, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_double_spin(md, "NP-CFG-Scale", "CFG scale", "%.1f", data->cfg_spin, TRUE, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
 
 	const char *seed_val_str = png_metadata_get(md, "NP-Seed");
 	if (seed_val_str != NULL && seed_val_str[0] != '\0') {
@@ -866,8 +885,10 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 				g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
 				gtk_editable_set_text(GTK_EDITABLE(data->seed_entry), seed_str);
 				(*n_loaded)++;
-			} else if (copy_all) {
-				g_string_append_printf(l2, "Seed: %" G_GINT64_FORMAT "\n", seed_val);
+			} else if (collect_all) {
+				char seed_str[32];
+				g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
+				record_metadata_field(l2, fields, "Seed", seed_str);
 			}
 		} else {
 			fprintf(stderr, "Failed to parse NP-Seed data.\n");
@@ -891,10 +912,13 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 				fprintf(stderr, "Failed to parse NP-Height value '%s'.\n", height_val);
 			}
 		}
-	} else if (copy_all) {
+	} else if (collect_all) {
 		gboolean has_w = (width_val != NULL && width_val[0] != '\0');
 		gboolean has_h = (height_val != NULL && height_val[0] != '\0');
-		if (has_w && has_h) {
+		if (fields != NULL) {
+			if (has_w) record_metadata_field(NULL, fields, "Width", width_val);
+			if (has_h) record_metadata_field(NULL, fields, "Height", height_val);
+		} else if (has_w && has_h) {
 			g_string_append_printf(l2, "Width: %s, Height: %s\n", width_val, height_val);
 		} else if (has_w) {
 			g_string_append_printf(l2, "Width: %s\n", width_val);
@@ -903,24 +927,26 @@ static void apply_np_metadata(const PNGMDData *md, MetadataTask copy_info, LoadP
 		}
 	}
 
-	apply_np_const_dd(md, "NP-Sampler", "Sampler", data->sampler_dd, LIST_SAMPLES, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_const_dd(md, "NP-Scheduler", "Scheduler", data->scheduler_dd, LIST_SCHEDULES, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_int_spin(md, "NP-Clip-Skip", "Clip skip", data->clip_skip_spin, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_double_spin(md, "NP-Denoise-Str", "Denoising strength", "%.2f", data->denoise_spin, TRUE, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_double_spin(md, "NP-CNet-Str", "ControlNet Str", "%.2f", data->cnet_strength_spin, has_cnet, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_double_spin(md, "NP-Flow-Shift", "Flow Shift", "%.1f", data->flow_shift_spin, TRUE, TRUE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_const_dd(md, "NP-Sampler", "Sampler", data->sampler_dd, LIST_SAMPLES, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_const_dd(md, "NP-Scheduler", "Scheduler", data->scheduler_dd, LIST_SCHEDULES, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_int_spin(md, "NP-Clip-Skip", "Clip skip", data->clip_skip_spin, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_double_spin(md, "NP-Denoise-Str", "Denoising strength", "%.2f", data->denoise_spin, TRUE, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_double_spin(md, "NP-CNet-Str", "ControlNet Str", "%.2f", data->cnet_strength_spin, has_cnet, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_double_spin(md, "NP-Flow-Shift", "Flow Shift", "%.1f", data->flow_shift_spin, TRUE, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
 
-	apply_np_const_dd(md, "NP-Hires-Upscaler", "Hires upscaler", data->hires_upscaler_dd, LIST_HIRES_UPSCALERS, TRUE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_double_spin(md, "NP-Hires-Scale", "Hires scale", "%.2f", data->hires_scale_spin, has_hires, FALSE, set_widgets, copy_all, l2, n_loaded);
-	apply_np_int_spin(md, "NP-Hires-Steps", "Hires steps", data->hires_steps_spin, has_hires, set_widgets, copy_all, l2, n_loaded);
-	apply_np_double_spin(md, "NP-Hires-Denoise", "Hires Denoising strength", "%.2f", data->hires_denoise_spin, has_hires, FALSE, set_widgets, copy_all, l2, n_loaded);
+	apply_np_const_dd(md, "NP-Hires-Upscaler", "Hires upscaler", data->hires_upscaler_dd, LIST_HIRES_UPSCALERS, TRUE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_double_spin(md, "NP-Hires-Scale", "Hires scale", "%.2f", data->hires_scale_spin, has_hires, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_int_spin(md, "NP-Hires-Steps", "Hires steps", data->hires_steps_spin, has_hires, set_widgets, collect_all, l2, fields, n_loaded);
+	apply_np_double_spin(md, "NP-Hires-Denoise", "Hires Denoising strength", "%.2f", data->hires_denoise_spin, has_hires, FALSE, set_widgets, collect_all, l2, fields, n_loaded);
 }
 
 static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, LoadPNGData *data,
-	GString *l2, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
+	GString *l2, PNGMDData *fields, int *n_loaded, gboolean *copied_pp, gboolean *copied_np)
 {
 	gboolean set_widgets = (copy_info == METADATA_TASK_LOAD_WIDGETS);
+	gboolean extract_fields = (copy_info == METADATA_TASK_EXTRACT_FIELDS);
 	gboolean copy_all = (copy_info == METADATA_TASK_COPY_ALL);
+	gboolean collect_all = (copy_all || extract_fields);
 	gboolean copy_pp = (copy_info == METADATA_TASK_COPY_POSITIVE || copy_all);
 	gboolean copy_np = (copy_info == METADATA_TASK_COPY_NEGATIVE || copy_all);
 
@@ -934,7 +960,7 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 		strstr(l1->str, "SDCPP Sampler: ") != NULL
 	);
 
-	if (set_widgets || copy_pp) {
+	if (set_widgets || copy_pp || extract_fields) {
 		const char *params_colon = strstr(l1->str, "parameters:");
 		const char *params_space = strstr(l1->str, "parameters ");
 		if (params_colon && params_space) ptr = (params_colon < params_space) ? params_colon : params_space;
@@ -973,6 +999,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					(*n_loaded)++;
 					g_free(p2);
 					g_free(pprompt);
+				} else if (extract_fields) {
+					record_metadata_field(NULL, fields, "Positive Prompt", p1);
 				} else if (copy_all) {
 					g_string_append_printf(l2, "Prompt: %s\n", p1);
 				} else if (copy_pp) {
@@ -990,7 +1018,7 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 		}
 	}
 
-	if (set_widgets || copy_np) {
+	if (set_widgets || copy_np || extract_fields) {
 		ptr = strstr(l1->str, "Negative prompt:");
 		if (ptr) {
 			const char *start = ptr + strlen("Negative prompt:");
@@ -1007,6 +1035,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 
 					(*n_loaded)++;
 					g_free(nprompt);
+				} else if (extract_fields) {
+					record_metadata_field(NULL, fields, "Negative Prompt", p1);
 				} else if (copy_all) {
 					if (p1[0] != '\0') {
 						g_string_append_printf(l2, "Negative Prompt: %s\n", p1);
@@ -1030,7 +1060,7 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 		}
 	}
 
-	if (set_widgets || copy_all) {
+	if (set_widgets || collect_all) {
 		ptr = strstr(l1->str, "Steps: ");
 		if (ptr) {
 			int steps_int = 0;
@@ -1038,8 +1068,10 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets && data->steps_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->steps_spin), steps_int);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Steps: %d\n", steps_int);
+				} else if (collect_all) {
+					char num_buf[32];
+					g_snprintf(num_buf, sizeof(num_buf), "%d", steps_int);
+					record_metadata_field(l2, fields, "Steps", num_buf);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse steps data.\n");
@@ -1057,8 +1089,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets && data->cfg_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->cfg_spin), cfg_double);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					append_formatted_double(l2, "CFG scale", "%.1f", cfg_double);
+				} else if (collect_all) {
+					append_formatted_double(l2, fields, "CFG scale", "%.1f", cfg_double);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse CFG data.\n");
@@ -1078,8 +1110,10 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
 					gtk_editable_set_text(GTK_EDITABLE(data->seed_entry), seed_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Seed: %" G_GINT64_FORMAT "\n", seed_val);
+				} else if (collect_all) {
+					char seed_str[32];
+					g_snprintf(seed_str, sizeof(seed_str), "%" G_GINT64_FORMAT, seed_val);
+					record_metadata_field(l2, fields, "Seed", seed_str);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse seed data.\n");
@@ -1121,8 +1155,17 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					set_dropdown_from_const_list(data->width_dd, LIST_RESOLUTIONS_STR, width_str);
 					set_dropdown_from_const_list(data->height_dd, LIST_RESOLUTIONS_STR, height_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Width: %d, Height: %d\n", width_int, height_int);
+				} else if (collect_all) {
+					if (fields != NULL) {
+						char width_str[32];
+						char height_str[32];
+						g_snprintf(width_str, sizeof(width_str), "%d", width_int);
+						g_snprintf(height_str, sizeof(height_str), "%d", height_int);
+						record_metadata_field(NULL, fields, "Width", width_str);
+						record_metadata_field(NULL, fields, "Height", height_str);
+					} else {
+						g_string_append_printf(l2, "Width: %d, Height: %d\n", width_int, height_int);
+					}
 				}
 			} else {
 				fprintf(stderr, "Failed to parse image size data.\n");
@@ -1138,8 +1181,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 			if (set_widgets) {
 				set_dropdown_from_gtk_list(data->checkpoint_dd, checkpoint_str);
 				(*n_loaded)++;
-			} else if (copy_all) {
-				g_string_append_printf(l2, "Checkpoint: %s\n", checkpoint_str);
+			} else if (collect_all) {
+				record_metadata_field(l2, fields, "Checkpoint", checkpoint_str);
 			}
 		} else {
 			fprintf(stderr, "Failed to parse checkpoint data.\n");
@@ -1157,8 +1200,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets) {
 					set_dropdown_from_const_list(data->sampler_dd, LIST_SAMPLES, sampler_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Sampler: %s\n", sampler_str);
+				} else if (collect_all) {
+					record_metadata_field(l2, fields, "Sampler", sampler_str);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse sampler data.\n");
@@ -1178,8 +1221,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets) {
 					set_dropdown_from_const_list(data->scheduler_dd, LIST_SCHEDULES, scheduler_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Scheduler: %s\n", scheduler_str);
+				} else if (collect_all) {
+					record_metadata_field(l2, fields, "Scheduler", scheduler_str);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse scheduler data.\n");
@@ -1214,8 +1257,13 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					set_dropdown_from_const_list(data->sampler_dd, LIST_SAMPLES, sampler_str);
 					set_dropdown_from_const_list(data->scheduler_dd, LIST_SCHEDULES, scheduler_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Sampler: %s, Scheduler: %s\n", sampler_str, scheduler_str);
+				} else if (collect_all) {
+					if (fields != NULL) {
+						record_metadata_field(NULL, fields, "Sampler", sampler_str);
+						record_metadata_field(NULL, fields, "Scheduler", scheduler_str);
+					} else {
+						g_string_append_printf(l2, "Sampler: %s, Scheduler: %s\n", sampler_str, scheduler_str);
+					}
 				}
 			} else {
 				fprintf(stderr, "Failed to parse sampler data.\n");
@@ -1230,8 +1278,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets) {
 					set_dropdown_from_gtk_list(data->vae_dd, vae_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "VAE: %s\n", vae_str);
+				} else if (collect_all) {
+					record_metadata_field(l2, fields, "VAE", vae_str);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse VAE data.\n");
@@ -1256,8 +1304,10 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets && data->clip_skip_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->clip_skip_spin), clip_skip_value);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Clip skip: %d\n", clip_skip_value);
+				} else if (collect_all) {
+					char num_buf[32];
+					g_snprintf(num_buf, sizeof(num_buf), "%d", clip_skip_value);
+					record_metadata_field(l2, fields, "Clip skip", num_buf);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse Clip skip data.\n");
@@ -1280,8 +1330,12 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets) {
 					set_dropdown_from_gtk_list(data->hires_upscaler_dd, hires_upscaler_str);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Hires upscale: %s\n", hires_upscaler_str);
+				} else if (collect_all) {
+					if (fields != NULL) {
+						record_metadata_field(NULL, fields, "Hires upscaler", hires_upscaler_str);
+					} else {
+						g_string_append_printf(l2, "Hires upscale: %s\n", hires_upscaler_str);
+					}
 				}
 			} else {
 				fprintf(stderr, "Failed to parse Hires upscale data.\n");
@@ -1320,8 +1374,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					if (set_widgets && data->hires_scale_spin) {
 						gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_scale_spin), hires_scale_double);
 						(*n_loaded)++;
-					} else if (copy_all) {
-						append_formatted_double(l2, "Hires scale", "%.2f", hires_scale_double);
+					} else if (collect_all) {
+						append_formatted_double(l2, fields, "Hires scale", "%.2f", hires_scale_double);
 					}
 				}
 			} else {
@@ -1340,8 +1394,10 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets && data->hires_steps_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_steps_spin), hires_steps_int);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					g_string_append_printf(l2, "Hires steps: %d\n", hires_steps_int);
+				} else if (collect_all) {
+					char num_buf[32];
+					g_snprintf(num_buf, sizeof(num_buf), "%d", hires_steps_int);
+					record_metadata_field(l2, fields, "Hires steps", num_buf);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse Hires steps data.\n");
@@ -1359,8 +1415,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 				if (set_widgets && data->hires_denoise_spin) {
 					gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->hires_denoise_spin), hires_denoising_str_double);
 					(*n_loaded)++;
-				} else if (copy_all) {
-					append_formatted_double(l2, "Hires Denoising strength", "%.2f", hires_denoising_str_double);
+				} else if (collect_all) {
+					append_formatted_double(l2, fields, "Hires Denoising strength", "%.2f", hires_denoising_str_double);
 				}
 			} else {
 				fprintf(stderr, "Failed to parse Hires denoising strength data.\n");
@@ -1379,8 +1435,8 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 					if (set_widgets && data->denoise_spin) {
 						gtk_spin_button_set_value(GTK_SPIN_BUTTON(data->denoise_spin), denoise_str_value);
 						(*n_loaded)++;
-					} else if (copy_all) {
-						append_formatted_double(l2, "Denoising strength", "%.2f", denoise_str_value);
+					} else if (collect_all) {
+						append_formatted_double(l2, fields, "Denoising strength", "%.2f", denoise_str_value);
 					}
 				}
 			} else {
@@ -1392,6 +1448,130 @@ static void apply_legacy_metadata(const GString *l1, MetadataTask copy_info, Loa
 			n_err++;
 		}
 	}
+}
+
+static PNGMDData *extract_png_metadata_fields(const gchar *path)
+{
+	if (!path || check_file_exists(path, 0) != 1) return NULL;
+
+	PNGMDData *md = read_png_text_chunks(path, NULL);
+	if (!md) return NULL;
+
+	if (md->md_entries->len == 0) {
+		png_metadata_free(md);
+		return NULL;
+	}
+
+	PNGMDData *fields = png_metadata_new();
+	LoadPNGData empty_data = {0};
+	int n_loaded = 0;
+	gboolean copied_pp = FALSE;
+	gboolean copied_np = FALSE;
+
+	if (has_np_metadata(md)) {
+		apply_np_metadata(md, METADATA_TASK_EXTRACT_FIELDS, &empty_data, NULL, fields, &n_loaded, &copied_pp, &copied_np);
+	} else {
+		GString *l1 = png_metadata_to_legacy_string(md);
+		apply_legacy_metadata(l1, METADATA_TASK_EXTRACT_FIELDS, &empty_data, NULL, fields, &n_loaded, &copied_pp, &copied_np);
+		g_string_free(l1, TRUE);
+	}
+
+	png_metadata_free(md);
+
+	if (fields->md_entries->len == 0) {
+		png_metadata_free(fields);
+		return NULL;
+	}
+
+	return fields;
+}
+
+void update_preview_metadata(PreviewImageData *data)
+{
+	if (!data || !data->metadata_list_box) return;
+
+	GtkWidget *child = gtk_widget_get_first_child(data->metadata_list_box);
+	while (child != NULL) {
+		GtkWidget *next = gtk_widget_get_next_sibling(child);
+		gtk_box_remove(GTK_BOX(data->metadata_list_box), child);
+		child = next;
+	}
+
+	if (!data->image_files || !data->current_image_index ||
+	data->image_files->len == 0 ||
+	*data->current_image_index < 0 ||
+	(guint)*data->current_image_index >= data->image_files->len) {
+		GtkWidget *empty_label = gtk_label_new("No image in preview.");
+		gtk_widget_set_halign(empty_label, GTK_ALIGN_CENTER);
+		gtk_label_set_xalign(GTK_LABEL(empty_label), 0.5f);
+		gtk_widget_set_margin_top(empty_label, MEDIUM_SPACING);
+		gtk_widget_set_margin_bottom(empty_label, MEDIUM_SPACING);
+		gtk_box_append(GTK_BOX(data->metadata_list_box), empty_label);
+		return;
+	}
+
+	const gchar *img_path = g_ptr_array_index(data->image_files, (guint)*data->current_image_index);
+	PNGMDData *fields = extract_png_metadata_fields(img_path);
+
+	if (!fields || fields->md_entries->len == 0) {
+		if (fields) png_metadata_free(fields);
+		GtkWidget *empty_label = gtk_label_new("No metadata found for this image.");
+		gtk_widget_set_halign(empty_label, GTK_ALIGN_CENTER);
+		gtk_label_set_xalign(GTK_LABEL(empty_label), 0.5f);
+		gtk_widget_set_margin_top(empty_label, MEDIUM_SPACING);
+		gtk_widget_set_margin_bottom(empty_label, MEDIUM_SPACING);
+		gtk_box_append(GTK_BOX(data->metadata_list_box), empty_label);
+		return;
+	}
+
+	for (guint i = 0; i < fields->md_entries->len; i++) {
+		const PNGTextEntry *entry = g_ptr_array_index(fields->md_entries, i);
+		if (!entry || !entry->keyword || !entry->content || entry->content->len == 0) continue;
+
+		GtkWidget *item_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, ZERO_SPACING);
+
+		GtkWidget *label = gtk_label_new(entry->keyword);
+		gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
+		gtk_label_set_xalign(GTK_LABEL(label), 0.5f);
+		gtk_widget_add_css_class(label, "param_label");
+		gtk_widget_set_margin_bottom(label, SMALL_SPACING);
+		gtk_box_append(GTK_BOX(item_box), label);
+
+		GtkWidget *tv = gtk_text_view_new();
+		gtk_widget_add_css_class(tv, "custom_entry");
+		gtk_widget_set_hexpand(tv, TRUE);
+		gtk_widget_set_vexpand(tv, TRUE);
+		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+		gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
+		gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
+		gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), SMALL_SPACING);
+		gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), SMALL_SPACING);
+		gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), MEDIUM_SPACING);
+		gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), MEDIUM_SPACING);
+		gtk_widget_set_margin_end(tv, MEDIUM_SPACING);
+		gtk_widget_set_margin_start(tv, MEDIUM_SPACING);
+		gtk_widget_set_margin_bottom(tv, MEDIUM_SPACING);
+
+		GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+		gtk_text_buffer_set_text(tb, entry->content->str, (gint)entry->content->len);
+
+		if (g_strcmp0(entry->keyword, "Negative Prompt") == 0 || g_strcmp0(entry->keyword, "Positive Prompt") == 0) {
+			GtkWidget *tv_scr = gtk_scrolled_window_new();
+			gtk_widget_set_size_request(tv_scr, -1, 200);
+			gtk_widget_set_margin_end(tv_scr, MEDIUM_SPACING);
+			gtk_widget_set_margin_start(tv_scr, MEDIUM_SPACING);
+			gtk_widget_set_margin_bottom(tv_scr, SMALL_SPACING);
+			gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tv_scr), tv);
+			gtk_box_append(GTK_BOX(item_box), tv_scr);
+		} else {
+			gtk_widget_set_size_request(tv, -1, 26);
+			gtk_box_append(GTK_BOX(item_box), tv);
+		}
+
+		gtk_box_append(GTK_BOX(data->metadata_list_box), item_box);
+	}
+
+	png_metadata_free(fields);
 }
 
 static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGData *data)
@@ -1418,10 +1598,10 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 	gboolean copied_np = FALSE;
 
 	if (has_np_metadata(md)) {
-		apply_np_metadata(md, copy_info, data, l2, &n_loaded, &copied_pp, &copied_np);
+		apply_np_metadata(md, copy_info, data, l2, NULL, &n_loaded, &copied_pp, &copied_np);
 	} else {
 		GString *l1 = png_metadata_to_legacy_string(md);
-		apply_legacy_metadata(l1, copy_info, data, l2, &n_loaded, &copied_pp, &copied_np);
+		apply_legacy_metadata(l1, copy_info, data, l2, NULL, &n_loaded, &copied_pp, &copied_np);
 		g_string_free(l1, TRUE);
 	}
 
@@ -1614,6 +1794,7 @@ static MetadataTask get_metadata_task_from_button(GtkWidget *btn, const char *fu
 {
 	const char *btn_label = gtk_button_get_label(GTK_BUTTON(btn));
 	if (btn_label == NULL) return METADATA_TASK_LOAD_WIDGETS;
+	if (g_strcmp0(btn_label, "Load Metadata") == 0) return METADATA_TASK_LOAD_WIDGETS;
 	if (g_strcmp0(btn_label, "Copy Negative Prompt") == 0) return METADATA_TASK_COPY_NEGATIVE;
 	if (g_strcmp0(btn_label, "Copy Positive Prompt") == 0) return METADATA_TASK_COPY_POSITIVE;
 	if (g_strcmp0(btn_label, "Copy All") == 0) return METADATA_TASK_COPY_ALL;
@@ -1648,7 +1829,9 @@ void load_metadata_from_favorites(GtkWidget *btn, gpointer user_data)
 	}
 
 	GtkWidget *menu_btn_popover = gtk_widget_get_ancestor(btn, GTK_TYPE_POPOVER);
-	if (menu_btn_popover) gtk_popover_popdown(GTK_POPOVER(menu_btn_popover));
+	if (menu_btn_popover && gtk_popover_get_autohide(GTK_POPOVER(menu_btn_popover))) {
+		gtk_popover_popdown(GTK_POPOVER(menu_btn_popover));
+	}
 }
 
 void load_from_img_preview(GtkWidget *btn, gpointer user_data)
@@ -1678,7 +1861,9 @@ void load_from_img_preview(GtkWidget *btn, gpointer user_data)
 	}
 
 	GtkWidget *menu_btn_popover = gtk_widget_get_ancestor(btn, GTK_TYPE_POPOVER);
-	if (menu_btn_popover) gtk_popover_popdown(GTK_POPOVER(menu_btn_popover));
+	if (menu_btn_popover && gtk_popover_get_autohide(GTK_POPOVER(menu_btn_popover))) {
+		gtk_popover_popdown(GTK_POPOVER(menu_btn_popover));
+	}
 }
 
 void load_from_img_btn_cb(GtkWidget *btn, gpointer user_data)

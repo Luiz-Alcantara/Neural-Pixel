@@ -382,6 +382,7 @@ typedef struct {
 	GtkWidget *main_overlay;
 	GtkWidget *image_widget;
 	GtkWidget *img_index_label;
+	GtkWidget *metadata_list_box;
 	GdkTexture *empty_texture;
 	GdkTexture *loading_texture;
 	GCancellable *load_cancellable;

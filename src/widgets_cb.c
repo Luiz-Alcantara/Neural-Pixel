@@ -273,6 +273,11 @@ void free_preview_data (gpointer data)
 		preview_d->image_widget = NULL;
 	}
 
+	if (preview_d->metadata_list_box != NULL) {
+		g_object_remove_weak_pointer(G_OBJECT(preview_d->metadata_list_box), (gpointer *)&preview_d->metadata_list_box);
+		preview_d->metadata_list_box = NULL;
+	}
+
 	if (preview_d->load_cancellable != NULL) {
 		g_cancellable_cancel(preview_d->load_cancellable);
 		g_clear_object(&preview_d->load_cancellable);

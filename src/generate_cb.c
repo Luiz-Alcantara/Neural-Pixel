@@ -541,6 +541,8 @@ static void on_subprocess_end(GObject* source_object, GAsyncResult* res, gpointe
 		}
 		
 		gtk_label_set_label(GTK_LABEL(data->preview_label), data->preview_label_string->str);
+		PreviewImageData *preview_d = g_object_get_data(G_OBJECT(data->preview_image_widget), "preview-data");
+		if (preview_d) update_preview_metadata(preview_d);
 	} else {
 		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Interrupted/Failed!", TRUE, FALSE);
 		g_printerr("[E] Image generation ended without producing an image.\n");
