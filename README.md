@@ -101,25 +101,8 @@ Even with newer models that use LLM text encoders (like Flux), English prompts r
 - Scheduler: ays, exponential, or smoothstep
 - Steps: 8-12
 
-## Build (Linux)
-
-You'll need **GTK 4** and the **libpng development libraries** installed.
-Then, clone this repository using:
-```
-git clone https://github.com/Luiz-Alcantara/Neural-Pixel.git
-```
-Next, navigate into the cloned directory and run:
-```
-mkdir build && cd build && cmake .. && make
-```
-
-## Build (Widows)
-
-To build on Windows follow [Windows Build](./docs/windows_build.md).
-
-## Build Stable-Diffusion.cpp
-
-To build sd.cpp follow the instructions on its github page: [Stable-diffusion.cpp build](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/build.md).
+## Build (Linux and Windows)
+To build Neural Pixel follow [Build](./docs/build.md).
 
 ## To contributors
 
