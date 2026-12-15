@@ -506,6 +506,7 @@ static void build_krea2_cmd(GenerationSnapshotData *data)
 	append_tokenizer(data);
 	// TODO: add extra model option with (--ref-image-args "preset=krea2_ostris_edit").
 	append_input_image_ref(data, FALSE, "Krea-2");
+	append_flow_shift(data);
 	append_hires_and_upscaler(data);
 	append_common_generation_args(data, FALSE);
 	append_prompts(data);
