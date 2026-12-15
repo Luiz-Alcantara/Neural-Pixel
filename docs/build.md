@@ -18,7 +18,7 @@ git checkout 786ac39
 
 # Configure the build directory
 # (WEBP and WEBM are disabled because Neural Pixel doesn't support them)
-cmake .. -DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF -DSD_VULKAN=ON -DSD_WEBP=OFF -DSD_WEBM=OFF
+mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF -DSD_VULKAN=ON -DSD_WEBP=OFF -DSD_WEBM=OFF
 
 # Build
 cmake --build . --config Release
