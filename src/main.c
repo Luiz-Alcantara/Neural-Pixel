@@ -269,7 +269,7 @@ app_activate (GApplication *app, gpointer user_data)
 	// Main overlay
 	main_overlay = gtk_overlay_new();
 	gtk_overlay_set_child(GTK_OVERLAY(main_overlay), paned);
-	gtk_window_set_child (GTK_WINDOW (win), main_overlay);
+	gtk_window_set_child(GTK_WINDOW(win), main_overlay);
 	
 	//Set Box Left and Right
 	box_left = gtk_box_new (GTK_ORIENTATION_VERTICAL, LARGE_SPACING);
@@ -1761,6 +1761,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(generation_label, "generation_label");
 	gtk_widget_set_hexpand (generation_label, TRUE);
 	gtk_box_append (GTK_BOX (box_status), generation_label);
+	app_data->generation_label = generation_label;
 
 	queue_size_label = gtk_label_new ("Queue: 0");
 	gtk_widget_add_css_class(queue_size_label, "queue_size_label");
@@ -1780,7 +1781,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_focusable(sd_halt_btn, FALSE);
 	gtk_widget_set_hexpand (sd_halt_btn, TRUE);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(sd_halt_btn), "Stops the current generation.");
-	g_signal_connect (sd_halt_btn, "clicked", G_CALLBACK (kill_stable_diffusion_process), &app_data->sdpid);
+	g_signal_connect (sd_halt_btn, "clicked", G_CALLBACK (kill_stable_diffusion_process), app_data);
 	gtk_widget_set_sensitive(GTK_WIDGET(sd_halt_btn), FALSE);
 	gtk_box_append (GTK_BOX (box_stop_buttons), sd_halt_btn);
 
@@ -2214,9 +2215,10 @@ app_activate (GApplication *app, gpointer user_data)
 	g_signal_connect (set_img2img_from_preview_btn, "destroy", G_CALLBACK (on_set_img2img_from_preview_btn_destroy), load_img2img_from_preview_d);
 
 	cancel_all_d = g_new0 (CancelAllData, 1);
-	cancel_all_d->sdpid = &app_data->sdpid;
+	cancel_all_d->app_data = app_data;
 	cancel_all_d->job_queue = app_data->job_queue;
 	cancel_all_d->halt_btn = sd_halt_btn;
+	cancel_all_d->queue_size_label = queue_size_label;
 	g_signal_connect (cancel_all_btn, "clicked", G_CALLBACK (kill_cancel_all_btn_cb), cancel_all_d);
 	g_signal_connect (cancel_all_btn, "destroy", G_CALLBACK (on_cancel_all_btn_destroy), cancel_all_d);
 
@@ -2405,15 +2407,10 @@ main (int argc, char **argv)
 		g_error("Failed to allocate GPtrArray.");
 		return 1;
 	}
-	
-	data->sd_cmd_array = g_ptr_array_new_full(1, g_free);
-	if (data->sd_cmd_array == NULL) {
-		g_error("Failed to allocate GPtrArray.");
-		return 1;
-	}
-	
+
+	g_mutex_init(&data->progress_mutex);
+	init_sd_logging(data);
 	data->preview_image_index = 0;
-	data->sdpid = 0;
 
 	data->job_queue = g_queue_new();
 	data->is_generating = FALSE;

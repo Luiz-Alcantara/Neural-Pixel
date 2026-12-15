@@ -1,0 +1,12 @@
+# Build directories
+build/
+out/
+
+# Compiled stable-diffusion.cpp binaries (keep lib/sdcpp/include/stable-diffusion.h tracked)
+lib/sdcpp/*.so
+lib/sdcpp/*.so.*
+lib/sdcpp/*.dll
+lib/sdcpp/*.lib
+lib/sdcpp/*.dll.a
+lib/sdcpp/*.a
+lib/sdcpp/*.dylib

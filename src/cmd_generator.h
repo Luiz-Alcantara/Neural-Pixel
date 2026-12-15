@@ -1,9 +1,9 @@
 #ifndef CMD_GENERATOR_H
 #define CMD_GENERATOR_H
 
-#include <glib.h>
 #include "structs.h"
 
-gboolean gen_sd_string(GenerationSnapshotData *data);
+char *gen_dgl_script(GenerationSnapshotData *data, char **cache_key_out);
+char *gen_upscale_dgl_script(const GenerationSnapshotData *data, const char *input, const char *output);
 
-#endif // CMD_GENERATOR_H
+#endif

@@ -1,14 +1,66 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <gtk/gtk.h>
 #include "cmd_generator.h"
 #include "constants.h"
+#include "dgl_templates.h"
 #include "file_utils.h"
-#include "structs.h"
 #include "handle_cache.h"
 #include "str_utils.h"
 #include "widgets_cb.h"
+
+static const char *TAESD_FILENAME = "taesd_decoder.safetensors";
+
+typedef enum {
+	REF_NONE = 0,
+	REF_IMG2IMG = 1,
+	REF_KONTEXT = 2,
+	REF_FLUX_EDIT = 3,
+	REF_KREA2_EDIT = 4,
+	REF_QWEN21_EDIT = 5,
+	REF_QWEN_EDIT = 6,
+	REF_MOSS_INLINE = 7
+} DglRefMode;
+
+typedef struct {
+	char *path;
+	double weight;
+} DglLoraEntry;
+
+typedef struct {
+	const char *family_name;
+	const char *dgl_family;
+	const char *model_args;
+	const char *wtype;
+	gboolean use_family_from;
+	gboolean use_unet_loader;
+	gboolean allow_embeddings;
+	gboolean allow_clip_skip;
+	gboolean allow_controlnet;
+	gboolean z_image_cnet;
+	gboolean moss_skip_layer;
+	gboolean use_qwen_turbo_sigmas;
+	gboolean use_taesd;
+	gboolean use_separate_clip_l;
+	gboolean use_separate_clip_g;
+	gboolean use_t5_path;
+	gboolean te_uses_model_path;
+	gboolean te_uses_clip_l_as_path;
+	gboolean te_uses_vision;
+	gboolean te_uses_tokenizer;
+	gboolean apply_lora_to_text;
+	double default_flow_shift;
+	DglRefMode ref_mode;
+} DglFamilySpec;
+
+static void dgl_lora_entry_free(gpointer ptr)
+{
+	DglLoraEntry *entry = ptr;
+	if (entry == NULL) return;
+	g_free(entry->path);
+	g_free(entry);
+}
 
 static gboolean is_selected_value(const char *value)
 {
@@ -20,17 +72,6 @@ static gboolean has_input_image(const GenerationSnapshotData *data)
 	return is_selected_value(data->img2img_file_path);
 }
 
-static gboolean is_adetailer_active(const GenerationSnapshotData *data, gboolean allow_controlnet)
-{
-	if (!data->detector_enabled || !has_input_image(data) || !is_selected_value(data->detector_filename)) {
-		return FALSE;
-	}
-	if (allow_controlnet && is_selected_value(data->cnet_filename)) {
-		return FALSE;
-	}
-	return TRUE;
-}
-
 static gboolean has_gguf_extension(const char *filename)
 {
 	if (filename == NULL) return FALSE;
@@ -38,692 +79,1462 @@ static gboolean has_gguf_extension(const char *filename)
 	return len > 5 && g_ascii_strcasecmp(filename + len - 5, ".gguf") == 0;
 }
 
+static gboolean is_inpaint_checkpoint(const char *filename)
+{
+	if (filename == NULL) return FALSE;
+	char *lower = g_ascii_strdown(filename, -1);
+	gboolean match = strstr(lower, "inpaint") != NULL || strstr(lower, "fill") != NULL;
+	g_free(lower);
+	return match;
+}
+
+static gboolean is_cfg_pp_sampler(const char *sampler)
+{
+	if (sampler == NULL) return FALSE;
+	return strcmp(sampler, "euler_cfg_pp") == 0 || strcmp(sampler, "euler_a_cfg_pp") == 0;
+}
+
 static int sanitize_backend_selection(int selected_index)
 {
 	if (selected_index >= 0 && (size_t)selected_index < LIST_BACKENDS_COUNT - 1) return selected_index;
-	g_warning("[W] Invalid backend index %d; falling back to default backend (index 0)\n", selected_index);
+	g_warning("[W] Invalid backend index %d; falling back to default backend (index 0)", selected_index);
 	return 0;
 }
 
-static void append_arg(GPtrArray *cmd, const char *arg)
+static gint64 safe_seed_offset(gint64 base_seed, guint offset)
 {
-	g_ptr_array_add(cmd, g_strdup(arg));
-}
-
-static void append_arg_pair(GPtrArray *cmd, const char *flag, const char *value)
-{
-	g_ptr_array_add(cmd, g_strdup(flag));
-	g_ptr_array_add(cmd, g_strdup(value));
-}
-
-static void append_arg_path(GPtrArray *cmd, const char *flag, const char *dir, const char *filename)
-{
-	g_ptr_array_add(cmd, g_strdup(flag));
-	g_ptr_array_add(cmd, g_strdup_printf("%s/%s", dir, filename));
-}
-
-static void append_executable_and_mode(GenerationSnapshotData *data, gboolean allow_controlnet)
-{
-	#ifdef G_OS_WIN32
-		gchar *current_dir = g_get_current_dir();
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s\\sd", current_dir));
-		g_free(current_dir);
-	#else
-		append_arg(data->sd_cmd_array, "./sd");
-	#endif
-
-	append_arg_pair(data->sd_cmd_array, "--mode",
-		is_adetailer_active(data, allow_controlnet) ? "adetailer" : "img_gen");
-}
-
-static void append_base_model(GenerationSnapshotData *data, const char *flag, const char *family_name)
-{
-	if (is_selected_value(data->checkpoint_filename)) {
-		append_arg_path(data->sd_cmd_array, flag, CHECKPOINTS_PATH, data->checkpoint_filename);
-	} else {
-		g_warning("[W] %s requires %s, but no base model is selected.\n", family_name, flag);
+	if (base_seed < 0) base_seed = 0;
+	if ((guint64)offset > (guint64)(G_MAXINT64 - base_seed)) {
+		return (gint64)((guint64)offset - (guint64)(G_MAXINT64 - base_seed) - 1);
 	}
+	return base_seed + (gint64)offset;
 }
 
-static void append_vae(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name, const char *missing_note)
+static const char *get_explicit_backend(int selected_index)
 {
-	if (is_selected_value(data->vae_filename)) {
-		append_arg_path(data->sd_cmd_array, "--vae", VAES_PATH, data->vae_filename);
-	} else if (warn_if_missing) {
-		if (missing_note != NULL) {
-			g_warning("[W] %s normally requires --vae (%s), but no VAE is selected.\n", family_name, missing_note);
-		} else {
-			g_warning("[W] %s requires --vae, but no VAE is selected.\n", family_name);
+	int idx = sanitize_backend_selection(selected_index);
+	if (idx == 0) return NULL;
+	return LIST_BACKENDS[idx];
+}
+
+static const char *get_flash_attn_mode(int flash_attn_value, gboolean is_diffusion)
+{
+	if (flash_attn_value == 2) return "on";
+	if (flash_attn_value == 1) return is_diffusion ? "on" : "off";
+	return NULL;
+}
+
+static void append_json_string(GString *out, const char *str)
+{
+	if (out == NULL) return;
+	g_string_append_c(out, '"');
+	if (str != NULL) {
+		const unsigned char *p = (const unsigned char *)str;
+		while (*p != '\0') {
+			const unsigned char *span = p;
+			while (*p >= 0x20 && *p != '"' && *p != '\\') {
+				p++;
+			}
+			if (p > span) {
+				g_string_append_len(out, (const char *)span, (gssize)(p - span));
+			}
+			if (*p == '\0') break;
+
+			switch (*p) {
+				case '"':
+					g_string_append(out, "\\\"");
+					break;
+				case '\\':
+					g_string_append(out, "\\\\");
+					break;
+				case '\b':
+					g_string_append(out, "\\b");
+					break;
+				case '\f':
+					g_string_append(out, "\\f");
+					break;
+				case '\n':
+					g_string_append(out, "\\n");
+					break;
+				case '\r':
+					g_string_append(out, "\\r");
+					break;
+				case '\t':
+					g_string_append(out, "\\t");
+					break;
+				default:
+					g_string_append_printf(out, "\\u%04x", *p);
+					break;
+			}
+			p++;
 		}
 	}
+	g_string_append_c(out, '"');
 }
 
-static void append_text_encoder(GenerationSnapshotData *data, const char *flag, gboolean warn_if_missing, const char *family_name)
+static void append_var_string(GString *out, const char *name, const char *value)
 {
-	if (is_selected_value(data->text_enc_filename)) {
-		append_arg_path(data->sd_cmd_array, flag, TEXT_ENCODERS_PATH, data->text_enc_filename);
-	} else if (warn_if_missing) {
-		g_warning("[W] %s requires %s, but no text encoder is selected.\n", family_name, flag);
+	g_string_append_printf(out, "    %s = ", name);
+	append_json_string(out, value);
+	g_string_append_c(out, '\n');
+}
+
+static void append_var_double(GString *out, const char *name, const char *fmt, double value)
+{
+	char num[G_ASCII_DTOSTR_BUF_SIZE];
+	g_ascii_formatd(num, sizeof(num), fmt, value);
+	g_string_append_printf(out, "    %s = %s\n", name, num);
+}
+
+static char *resolve_adapter_file_path(const char *dir_path, const char *adapter_name)
+{
+	if (dir_path == NULL || adapter_name == NULL || adapter_name[0] == '\0') return NULL;
+
+	char *direct = g_strdup_printf("%s/%s", dir_path, adapter_name);
+	if (g_file_test(direct, G_FILE_TEST_IS_REGULAR)) {
+		return direct;
 	}
-}
+	g_free(direct);
 
-static void append_clip_l(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
-{
-	if (is_selected_value(data->clip_l_filename)) {
-		append_arg_path(data->sd_cmd_array, "--clip_l", CLIPS_PATH, data->clip_l_filename);
-	} else if (warn_if_missing) {
-		g_warning("[W] %s requires --clip_l, but no CLIP-L model is selected.\n", family_name);
+	GDir *dir = g_dir_open(dir_path, 0, NULL);
+	if (dir == NULL) return NULL;
+
+	size_t adapter_len = strlen(adapter_name);
+	char *ci_match = NULL;
+	const char *entry;
+	while ((entry = g_dir_read_name(dir)) != NULL) {
+		if (g_ascii_strncasecmp(entry, adapter_name, adapter_len) != 0) continue;
+		if (entry[adapter_len] != '\0' && entry[adapter_len] != '.') continue;
+
+		char *stripped = strip_model_extension(entry);
+		if (stripped == NULL) continue;
+
+		gboolean exact = (strcmp(stripped, adapter_name) == 0 || strcmp(entry, adapter_name) == 0);
+		gboolean ci = (!exact && ci_match == NULL &&
+			(g_ascii_strcasecmp(stripped, adapter_name) == 0 || g_ascii_strcasecmp(entry, adapter_name) == 0));
+		g_free(stripped);
+
+		if (!exact && !ci) continue;
+
+		char *full = g_strdup_printf("%s/%s", dir_path, entry);
+		if (!g_file_test(full, G_FILE_TEST_IS_REGULAR)) {
+			g_free(full);
+			continue;
+		}
+		if (exact) {
+			g_free(ci_match);
+			g_dir_close(dir);
+			return full;
+		}
+		ci_match = full;
 	}
+
+	g_dir_close(dir);
+	return ci_match;
 }
 
-static void append_clip_g(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
+static gboolean lora_list_contains(GPtrArray *loras, const char *path)
 {
-	if (is_selected_value(data->clip_g_filename)) {
-		append_arg_path(data->sd_cmd_array, "--clip_g", CLIPS_PATH, data->clip_g_filename);
-	} else if (warn_if_missing) {
-		g_warning("[W] %s requires --clip_g, but no CLIP-G model is selected.\n", family_name);
+	for (guint i = 0; i < loras->len; i++) {
+		DglLoraEntry *e = g_ptr_array_index(loras, i);
+		if (g_strcmp0(e->path, path) == 0) return TRUE;
 	}
+	return FALSE;
 }
 
-static void append_llm_vision(GenerationSnapshotData *data, gboolean warn_if_gguf_edit, const char *family_name)
+static void collect_loras_from_text(GPtrArray *loras, const char *text, GtkWidget *win)
 {
-	if (is_selected_value(data->llm_vision_filename)) {
-		append_arg_path(data->sd_cmd_array, "--llm_vision", LLM_VISION_PATH, data->llm_vision_filename);
-	} else if (warn_if_gguf_edit && has_input_image(data) && has_gguf_extension(data->text_enc_filename)) {
-		g_warning("[W] %s image editing with a GGUF text encoder requires --llm_vision, but none is selected.\n", family_name);
-	}
-}
+	if (text == NULL || text[0] == '\0') return;
 
-static void append_tokenizer(GenerationSnapshotData *data)
-{
-	if (is_selected_value(data->tokenizer_filename)) {
-		append_arg_path(data->sd_cmd_array, "--tokenizer", TOKENIZER_PATH, data->tokenizer_filename);
-	}
-}
+	const char *p = text;
+	const char *tag;
+	while ((tag = strstr(p, "<lora:")) != NULL) {
+		const char *start = tag + 6;
+		const char *end = strchr(start, '>');
+		if (end == NULL) break;
 
-static void append_flow_shift(GenerationSnapshotData *data)
-{
-	if (data->flow_shift_value > 0.0) {
-		append_arg(data->sd_cmd_array, "--flow-shift");
-		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.1f", data->flow_shift_value));
-	}
-}
+		const char *colon = memchr(start, ':', (size_t)(end - start));
+		const char *name_end = colon ? colon : end;
+		char *name = g_strndup(start, (gsize)(name_end - start));
+		g_strstrip(name);
 
-static void append_adetailer_or_inpaint(GenerationSnapshotData *data)
-{
-	if (data->detector_enabled && is_selected_value(data->detector_filename)) {
-		const char *pos_adapters = data->positive_adapters ? data->positive_adapters : "";
-		const char *neg_adapters = data->negative_adapters ? data->negative_adapters : "";
-
-		append_arg_path(data->sd_cmd_array, "--ad-model", DETECTOR_PATH, data->detector_filename);
-
-		if (!is_string_blank(data->detector_positive_prompt)) {
-			append_arg(data->sd_cmd_array, "--ad-prompt");
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_positive_prompt, pos_adapters));
+		double weight = 1.0;
+		if (colon != NULL) {
+			char *num_end = NULL;
+			double v = g_ascii_strtod(colon + 1, &num_end);
+			if (num_end != colon + 1 && isfinite(v)) weight = v;
 		}
 
-		if (!is_string_blank(data->detector_negative_prompt)) {
-			append_arg(data->sd_cmd_array, "--ad-negative-prompt");
-			g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->detector_negative_prompt, neg_adapters));
-		}
-
-		char *confidence_str = ascii_format_double("%.2f", data->detector_confidence_value);
-		char *denoise_str = ascii_format_double("%.2f", data->detector_denoise_value);
-
-		append_arg(data->sd_cmd_array, "--extra-ad-args");
-		g_ptr_array_add(
-			data->sd_cmd_array,
-			g_strdup_printf(
-				"confidence=%s,"
-				"denoising_strength=%s,"
-				"inpaint_width=%d,"
-				"inpaint_height=%d,"
-				"inpaint_padding=%d,"
-				"input_size=%d,"
-				"mask_blur=%d",
-				confidence_str,
-				denoise_str,
-				data->detector_inpaint_size_value,
-				data->detector_inpaint_size_value,
-				data->detector_inpaint_padding_value,
-				data->detector_input_size_value,
-				data->detector_mask_blur_value
-			)
-		);
-
-		g_free(confidence_str);
-		g_free(denoise_str);
-	} else if (data->inpaint_enabled) {
-		if (check_file_exists(MASK_IMG_PATH, 0) == 1) {
-			append_arg_pair(data->sd_cmd_array, "--mask", MASK_IMG_PATH);
-		} else {
-			show_simple_message(data->win, "Could not find mask image.",
-				"Please check that you’ve saved the mask image.", 1);
-		}
-	}
-}
-
-static void warn_adetailer_without_input_image(GenerationSnapshotData *data)
-{
-	if (!has_input_image(data) && data->detector_enabled) {
-		show_simple_message(data->win, "ADetailer is enabled, but no base image is set.",
-			"ADetailer will be skipped and a normal generation will be performed. If this is not what you intended, cancel the current generation.", 1);
-	}
-}
-
-static void append_input_image_init(GenerationSnapshotData *data)
-{
-	warn_adetailer_without_input_image(data);
-
-	if (has_input_image(data)) {
-		append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
-		append_arg(data->sd_cmd_array, "--strength");
-		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
-		append_adetailer_or_inpaint(data);
-	}
-}
-
-static void append_input_image_ref(GenerationSnapshotData *data, gboolean warn_if_missing, const char *family_name)
-{
-	if (is_adetailer_active(data, FALSE)) {
-		append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
-		append_arg(data->sd_cmd_array, "--strength");
-		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
-		append_adetailer_or_inpaint(data);
-		return;
-	}
-
-	warn_adetailer_without_input_image(data);
-
-	if (has_input_image(data)) {
-		append_arg_pair(data->sd_cmd_array, "--ref-image", data->img2img_file_path);
-		if (data->inpaint_enabled) {
-			if (check_file_exists(MASK_IMG_PATH, 0) == 1) {
-				append_arg_pair(data->sd_cmd_array, "--mask", MASK_IMG_PATH);
+		if (name[0] != '\0') {
+			char *resolved = resolve_adapter_file_path(LORAS_PATH, name);
+			if (resolved != NULL) {
+				if (!lora_list_contains(loras, resolved)) {
+					DglLoraEntry *entry = g_new0(DglLoraEntry, 1);
+					entry->path = resolved;
+					entry->weight = weight;
+					g_ptr_array_add(loras, entry);
+				} else {
+					g_free(resolved);
+				}
 			} else {
-				show_simple_message(data->win, "Could not find mask image.",
-					"Please check that you’ve saved the mask image.", 1);
+				g_warning("[W] LoRA '%s' was not found in '%s'.", name, LORAS_PATH);
+				if (win != NULL) {
+					char *msg = g_strdup_printf("LoRA: '%s' was not found.\nGeneration will proceed without it.", name);
+					show_simple_message(win, "LoRA not found", msg, 1);
+					g_free(msg);
+				}
 			}
 		}
-	} else if (warn_if_missing) {
-		g_warning("[W] %s requires --ref-image, but no input image is selected.\n", family_name);
+
+		g_free(name);
+		p = end + 1;
 	}
 }
 
-static void append_hires_and_upscaler(GenerationSnapshotData *data)
+static char *strip_lora_and_format_embeddings(const char *text, gboolean allow_embeddings)
 {
-	if (data->hires_upscaler_index > 0 && (size_t)data->hires_upscaler_index < LIST_HIRES_UPSCALERS_COUNT - 1) {
-		append_arg(data->sd_cmd_array, "--hires");
-		append_arg_pair(data->sd_cmd_array, "--hires-upscaler", LIST_HIRES_UPSCALERS[data->hires_upscaler_index]);
+	if (text == NULL || text[0] == '\0') return g_strdup("");
 
-		append_arg(data->sd_cmd_array, "--hires-scale");
-		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->hires_scale_value));
+	GString *out = g_string_sized_new(strlen(text));
+	const char *p = text;
 
-		append_arg(data->sd_cmd_array, "--hires-steps");
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->hires_steps_value));
-
-		append_arg(data->sd_cmd_array, "--hires-denoising-strength");
-		g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->hires_denoise_value));
-	}
-
-	if (is_selected_value(data->upscaler_filename)) {
-		append_arg_path(data->sd_cmd_array, "--upscale-model", UPSCALES_PATH, data->upscaler_filename);
-		append_arg(data->sd_cmd_array, "--upscale-repeats");
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->upscale_passes_value));
-	}
-}
-
-static void append_common_generation_args(GenerationSnapshotData *data, gboolean include_clip_skip)
-{
-	if (data->mmap_enabled) {
-		append_arg(data->sd_cmd_array, "--mmap");
-	}
-
-	append_arg(data->sd_cmd_array, "--cfg-scale");
-	g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.1f", data->cfg_scale_value));
-
-	if (include_clip_skip) {
-		append_arg(data->sd_cmd_array, "--clip-skip");
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->clip_skip_value));
-	}
-
-	if (data->sampler_index >= 0 && (size_t)data->sampler_index < LIST_SAMPLES_COUNT - 1) {
-		append_arg_pair(data->sd_cmd_array, "--sampling-method", LIST_SAMPLES[data->sampler_index]);
-	}
-
-	if (data->scheduler_index >= 0 && (size_t)data->scheduler_index < LIST_SCHEDULES_COUNT - 1) {
-		append_arg_pair(data->sd_cmd_array, "--scheduler", LIST_SCHEDULES[data->scheduler_index]);
-	}
-
-	append_arg(data->sd_cmd_array, "--seed");
-	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf ("%" G_GINT64_FORMAT, data->seed_value >= -1 ? data->seed_value : (gint64) DEFAULT_SEED));
-
-	append_arg(data->sd_cmd_array, "--steps");
-	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->step_count_value > 0 ? data->step_count_value : DEFAULT_N_STEPS));
-
-	append_arg(data->sd_cmd_array, "--batch-count");
-	g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%d", data->batch_count_value > 0 ? data->batch_count_value : DEFAULT_BATCH_COUNT));
-
-	if (data->width_index >= 0 && (size_t)data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1 &&
-	    data->height_index >= 0 && (size_t)data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
-		append_arg_pair(data->sd_cmd_array, "--width", LIST_RESOLUTIONS_STR[data->width_index]);
-		append_arg_pair(data->sd_cmd_array, "--height", LIST_RESOLUTIONS_STR[data->height_index]);
-	}
-
-	if (data->vae_tiling_index > 0 && (size_t)data->vae_tiling_index < LIST_VAE_TILE_SIZES_COUNT - 1) {
-		append_arg(data->sd_cmd_array, "--vae-tiling");
-		append_arg_pair(data->sd_cmd_array, "--vae-tile-size", LIST_VAE_TILE_SIZES[data->vae_tiling_index]);
-	}
-
-	if (data->flash_attn_value == 2) {
-		append_arg_pair(data->sd_cmd_array, "--flash-attn", "on");
-	} else if (data->flash_attn_value == 1) {
-		append_arg_pair(data->sd_cmd_array, "--flash-attn", "off,diffusion=on");
-	} else if (data->flash_attn_value == 0) {
-		append_arg_pair(data->sd_cmd_array, "--flash-attn", "auto");
-	}
-}
-
-static void append_prompts(GenerationSnapshotData *data)
-{
-	const char *pos_adapters = data->positive_adapters ? data->positive_adapters : "";
-	const char *neg_prompt = data->negative_prompt ? data->negative_prompt : "";
-	const char *neg_adapters = data->negative_adapters ? data->negative_adapters : "";
-
-	if (data->positive_prompt != NULL) {
-		append_arg(data->sd_cmd_array, "--prompt");
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", data->positive_prompt, pos_adapters));
-	}
-
-	if (!is_string_blank(neg_prompt) || !is_string_blank(neg_adapters)) {
-		append_arg(data->sd_cmd_array, "--negative-prompt");
-		g_ptr_array_add(data->sd_cmd_array, g_strdup_printf("%s%s", neg_prompt, neg_adapters));
-	}
-}
-
-static void append_backend_args(GenerationSnapshotData *data)
-{
-	char *runtime_backend_str = g_strdup_printf("diffusion=%s,te=%s,vae=%s,controlnet=%s,upscaler=%s,detector=%s",
-		LIST_BACKENDS[sanitize_backend_selection(data->model_runtime_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->te_runtime_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->vae_runtime_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->cnet_runtime_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->upscaler_runtime_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->detector_runtime_backend_index)]);
-
-	char *parameter_backend_str = g_strdup_printf("diffusion=%s,te=%s,vae=%s,controlnet=%s,upscaler=%s,detector=%s",
-		LIST_BACKENDS[sanitize_backend_selection(data->model_param_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->te_param_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->vae_param_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->cnet_param_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->upscaler_param_backend_index)],
-		LIST_BACKENDS[sanitize_backend_selection(data->detector_param_backend_index)]);
-
-	append_arg(data->sd_cmd_array, "--backend");
-	g_ptr_array_add(data->sd_cmd_array, runtime_backend_str);
-
-	append_arg(data->sd_cmd_array, "--params-backend");
-	g_ptr_array_add(data->sd_cmd_array, parameter_backend_str);
-}
-
-static void append_output_path(GenerationSnapshotData *data)
-{
-	char *output_str = NULL;
-	char *out_timestamp = get_time_str();
-	const char *batch_suf = (data->batch_count_value > 1) ? "_%02d" : "";
-
-	if (!out_timestamp) {
-		g_printerr("Failed to acquire timestamp. Using default value.\nTry restarting the app or deleting the '.cache' folder. If the issue persists, please report it.\n");
-	}
-
-	#ifdef G_OS_WIN32
-		if (out_timestamp) {
-			output_str = g_strdup_printf(".\\outputs\\IMG_%s%s.png", out_timestamp, batch_suf);
-		} else {
-			output_str = g_strdup_printf(".\\outputs\\IMG%s.png", batch_suf);
+	while (*p != '\0') {
+		if (*p == '<' && strncmp(p, "<lora:", 6) == 0) {
+			const char *end = strchr(p + 6, '>');
+			if (end != NULL) {
+				p = end + 1;
+				continue;
+			}
+		} else if (*p == '(' && strncmp(p, "(embedding:", 11) == 0) {
+			const char *start = p + 11;
+			const char *end = strchr(start, ')');
+			if (end != NULL) {
+				if (allow_embeddings) {
+					char *name = g_strndup(start, (gsize)(end - start));
+					g_strstrip(name);
+					if (name[0] != '\0') {
+						char *resolved = resolve_adapter_file_path(EMBEDDINGS_PATH, name);
+						if (resolved != NULL) {
+							g_string_append_printf(out, "<embedding:%s>", resolved);
+							g_free(resolved);
+						} else {
+							g_warning("[W] Embedding '%s' was not found in '%s'.", name, EMBEDDINGS_PATH);
+						}
+					}
+					g_free(name);
+				}
+				p = end + 1;
+				continue;
+			}
 		}
-	#else
-		if (out_timestamp) {
-			output_str = g_strdup_printf("%s/IMG_%s%s.png", OUTPUTS_PATH, out_timestamp, batch_suf);
-		} else {
-			output_str = g_strdup_printf("%s/IMG%s.png", OUTPUTS_PATH, batch_suf);
+
+		const char *span = p++;
+		while (*p != '\0' && *p != '<' && *p != '(') {
+			p++;
 		}
-	#endif
+		g_string_append_len(out, span, (gssize)(p - span));
+	}
 
-	if (out_timestamp) free(out_timestamp);
+	g_strstrip(out->str);
+	out->len = strlen(out->str);
+	return g_string_free(out, FALSE);
+}
 
-	g_clear_pointer(&data->output_path, g_free);
-	data->output_path = get_unique_filepath(output_str);
+static char *build_dgl_prompt(const char *base_prompt, const char *adapters_str, gboolean allow_embeddings)
+{
+	char *clean_base = strip_lora_and_format_embeddings(base_prompt, allow_embeddings);
+	if (adapters_str == NULL || adapters_str[0] == '\0') return clean_base;
 
-	if (data->output_path != NULL) {
-		append_arg_pair(data->sd_cmd_array, "--output", data->output_path);
+	char *clean_adapters = strip_lora_and_format_embeddings(adapters_str, allow_embeddings);
+	if (clean_adapters[0] == '\0') {
+		g_free(clean_adapters);
+		return clean_base;
+	}
+	if (clean_base[0] == '\0') {
+		g_free(clean_base);
+		return clean_adapters;
+	}
+
+	char *res = g_strconcat(clean_base, ", ", clean_adapters, NULL);
+	g_free(clean_base);
+	g_free(clean_adapters);
+	return res;
+}
+
+static gboolean parse_vae_tile_size(int vae_tiling_index, int *tw_out, int *th_out)
+{
+	if (vae_tiling_index <= 0 || (size_t)vae_tiling_index >= LIST_VAE_TILE_SIZES_COUNT - 1) return FALSE;
+
+	int tw = 0;
+	int th = 0;
+	if (sscanf(LIST_VAE_TILE_SIZES[vae_tiling_index], "%dx%d", &tw, &th) == 2 && tw > 0 && th > 0) {
+		*tw_out = tw;
+		*th_out = th;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static void append_tiling_arg(GString *out, gboolean has_tiling, int tw, int th)
+{
+	if (has_tiling) g_string_append_printf(out, ", tiling = tiling(tile_size_w = %d, tile_size_h = %d)", tw, th);
+}
+
+static void append_loader_common_opts(GString *out, const char *family, gboolean use_family_from, const char *wtype, const char *model_args, int runtime_backend_index, int param_backend_index, const char *flash_attn_mode)
+{
+	if (family != NULL && family[0] != '\0') {
+		g_string_append_printf(out, ", family = \"%s\"", family);
+	} else if (use_family_from) {
+		g_string_append(out, ", family_from = model_path");
+	}
+	if (wtype != NULL && wtype[0] != '\0') {
+		g_string_append_printf(out, ", wtype = \"%s\"", wtype);
+	}
+	if (model_args != NULL && model_args[0] != '\0') {
+		g_string_append(out, ", model_args = ");
+		append_json_string(out, model_args);
+	}
+	const char *backend = get_explicit_backend(runtime_backend_index);
+	if (backend != NULL) {
+		g_string_append_printf(out, ", backend = \"%s\"", backend);
+	}
+	const char *params_backend = get_explicit_backend(param_backend_index);
+	if (params_backend != NULL) {
+		g_string_append_printf(out, ", params_backend = \"%s\"", params_backend);
+	}
+	if (flash_attn_mode != NULL) {
+		g_string_append_printf(out, ", flash_attn_mode = \"%s\"", flash_attn_mode);
 	}
 }
 
-static void build_anima_cmd(GenerationSnapshotData *data)
+static gboolean build_family_spec(const GenerationSnapshotData *data, DglFamilySpec *spec, gboolean *is_adetailer_existing_out, gboolean *is_adetailer_generated_out, gboolean *is_controlnet_out, gboolean *is_inpaint_out)
 {
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Anima");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Anima", NULL);
-	append_text_encoder(data, "--llm", TRUE, "Anima");
-	append_tokenizer(data);
-	append_input_image_init(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
+	memset(spec, 0, sizeof(*spec));
 
-static void build_chroma_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Chroma");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Chroma", "not needed for pixel-space Chroma1-Radiance");
-	append_text_encoder(data, "--t5xxl", TRUE, "Chroma");
-	append_tokenizer(data);
-	append_input_image_init(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-
-	if (!data->chroma_dit_mask_enabled) {
-		append_arg_pair(data->sd_cmd_array, "--model-args", "chroma_use_dit_mask=false");
-	}
-
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_flux1_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "FLUX.1");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "FLUX.1", NULL);
-	append_clip_l(data, TRUE, "FLUX.1");
-	append_text_encoder(data, "--t5xxl", TRUE, "FLUX.1");
-	append_tokenizer(data);
-
-	if (data->kontext_enabled) {
-		append_input_image_ref(data, TRUE, "FLUX.1 Kontext");
-	} else {
-		append_input_image_init(data);
-	}
-
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_flux2_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "FLUX.2");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "FLUX.2", NULL);
-	append_text_encoder(data, "--llm", TRUE, "FLUX.2");
-	append_llm_vision(data, FALSE, "FLUX.2");
-	append_tokenizer(data);
-	append_input_image_ref(data, FALSE, "FLUX.2");
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_flux3_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "FLUX.3");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "FLUX.3", NULL);
-	append_text_encoder(data, "--llm", TRUE, "FLUX.3");
-	append_llm_vision(data, TRUE, "FLUX.3");
-	append_tokenizer(data);
-	append_input_image_ref(data, FALSE, "FLUX.3");
-	append_flow_shift(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_krea2_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Krea-2");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Krea-2", NULL);
-	append_text_encoder(data, "--llm", TRUE, "Krea-2");
-	append_llm_vision(data, TRUE, "Krea-2");
-	append_tokenizer(data);
-	// TODO: add extra model option with (--ref-image-args "preset=krea2_ostris_edit").
-	append_input_image_ref(data, FALSE, "Krea-2");
-	append_flow_shift(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_moss_image_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "MOSS-Image");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "MOSS-Image", "FLUX.2 VAE");
-	append_text_encoder(data, "--llm", TRUE, "MOSS-Image");
-	// TODO: Test if llm-vision here is working with current sd.cpp commit.
-	append_llm_vision(data, TRUE, "MOSS-Image");
-	append_tokenizer(data);
-	append_input_image_ref(data, TRUE, "MOSS-Image");
-	append_flow_shift(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_qwen2_1_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Qwen Image 2.1");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Qwen Image 2.1", NULL);
-	append_text_encoder(data, "--llm", TRUE, "Qwen Image 2.1");
-	append_llm_vision(data, TRUE, "Qwen Image 2.1");
-	append_tokenizer(data);
-	append_input_image_ref(data, FALSE, "Qwen Image 2.1");
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	if (data->qwen_2_turbo_sigma_preset_enabled) {
-		append_arg_pair(data->sd_cmd_array, "--sigmas", "qwen-image-2.1-turbo");
-	}
-	// TODO: add prefix cache settings for this.
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_qwen_image_edit_2511_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Qwen Image Edit 2511");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Qwen Image Edit 2511", NULL);
-	append_text_encoder(data, "--llm", TRUE, "Qwen Image Edit 2511");
-	append_llm_vision(data, FALSE, "Qwen Image Edit 2511");
-	append_tokenizer(data);
-	append_input_image_ref(data, TRUE, "Qwen Image Edit 2511");
-	append_flow_shift(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_arg_pair(data->sd_cmd_array, "--model-args", "qwen_image_zero_cond_t=true");
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_sd_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, TRUE);
-	append_base_model(data, "--model", "SD (1.X/2.X/XL)");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_arg_pair(data->sd_cmd_array, "--embd-dir", EMBEDDINGS_PATH);
-	append_vae(data, FALSE, "SD (1.X/2.X/XL)", NULL);
-
-	warn_adetailer_without_input_image(data);
-
-	if (has_input_image(data)) {
-		if (is_selected_value(data->cnet_filename)) {
-			append_arg_path(data->sd_cmd_array, "--control-net", CONTROLNET_PATH, data->cnet_filename);
-			append_arg_pair(data->sd_cmd_array, "--control-image", data->img2img_file_path);
-			append_arg(data->sd_cmd_array, "--control-strength");
-			g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->cnet_strength_value));
-		} else {
-			append_arg_pair(data->sd_cmd_array, "--init-img", data->img2img_file_path);
-			append_arg(data->sd_cmd_array, "--strength");
-			g_ptr_array_add(data->sd_cmd_array, ascii_format_double("%.2f", data->denoise_strength_value));
-			append_adetailer_or_inpaint(data);
-		}
-	}
-
-	append_hires_and_upscaler(data);
-
-	if (data->taesd_enabled) {
-		char *taesd_path = g_strdup_printf("%s/taesd_decoder.safetensors", VAES_PATH);
-		if (check_file_exists(taesd_path, 0) == 1) {
-			append_arg_pair(data->sd_cmd_array, "--taesd", taesd_path);
-		} else {
-			g_printerr("Error loading file '%s'. The file must be located in this exact path and have the correct name.\n", taesd_path);
-		}
-		g_free(taesd_path);
-	}
-
-	append_common_generation_args(data, TRUE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_sd3_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--model", "SD 3.X");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, FALSE, "SD 3.X", NULL);
-
-	gboolean has_any_separate_te = is_selected_value(data->clip_l_filename) ||
-		is_selected_value(data->clip_g_filename) ||
-		is_selected_value(data->text_enc_filename);
-
-	append_clip_l(data, has_any_separate_te, "SD 3.X");
-	append_clip_g(data, has_any_separate_te, "SD 3.X");
-	append_text_encoder(data, "--t5xxl", has_any_separate_te, "SD 3.X");
-	append_tokenizer(data);
-	append_input_image_init(data);
-	append_flow_shift(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-static void build_z_image_cmd(GenerationSnapshotData *data)
-{
-	append_executable_and_mode(data, FALSE);
-	append_base_model(data, "--diffusion-model", "Z-Image");
-	append_arg_pair(data->sd_cmd_array, "--lora-model-dir", LORAS_PATH);
-	append_vae(data, TRUE, "Z-Image", "not needed for pixel-space Z-Image L2P");
-	append_text_encoder(data, "--llm", TRUE, "Z-Image");
-	append_tokenizer(data);
-	append_input_image_init(data);
-	append_hires_and_upscaler(data);
-	append_common_generation_args(data, FALSE);
-	// TODO: add the --type bf16 flag (pixel-space Z-Image L2P variant uses it).
-	append_prompts(data);
-	append_backend_args(data);
-	append_output_path(data);
-}
-
-gboolean gen_sd_string(GenerationSnapshotData *data)
-{
-	if (data == NULL || data->sd_cmd_array == NULL) {
-		g_printerr("[E] Invalid generation data passed to gen_sd_string.\n");
-		return FALSE;
-	}
-
-	g_ptr_array_set_size(data->sd_cmd_array, 0);
-	g_clear_pointer(&data->output_path, g_free);
+	gboolean has_img = has_input_image(data);
+	gboolean want_cnet = has_img && is_selected_value(data->cnet_filename);
+	gboolean want_adetailer = data->detector_enabled && is_selected_value(data->detector_filename);
+	gboolean want_inpaint = has_img && data->inpaint_enabled && !want_adetailer;
 
 	switch (data->checkpoint_family_index) {
 		case MODEL_FAMILY_ANIMA:
-			build_anima_cmd(data);
+			spec->family_name = "Anima";
+			spec->dgl_family = "anima";
+			spec->te_uses_tokenizer = TRUE;
+
+			// I disabled it because its crashing the generation.
+			// spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_CHROMA:
-			build_chroma_cmd(data);
+			spec->family_name = "Chroma";
+			spec->dgl_family = is_selected_value(data->vae_filename) ? "chroma" : "chroma_radiance";
+			spec->use_t5_path = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
+			if (!data->chroma_dit_mask_enabled) {
+				spec->model_args = "chroma_use_dit_mask=false";
+			}
 			break;
 		case MODEL_FAMILY_FLUX1:
-			build_flux1_cmd(data);
+			spec->family_name = "FLUX.1";
+			spec->dgl_family = "flux";
+			spec->use_separate_clip_l = TRUE;
+			spec->use_t5_path = TRUE;
+			spec->te_uses_clip_l_as_path = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_FLUX2:
-			build_flux2_cmd(data);
+			spec->family_name = "FLUX.2";
+			spec->dgl_family = NULL;
+			spec->use_family_from = TRUE;
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_FLUX3:
-			build_flux3_cmd(data);
+			spec->family_name = "FLUX.3";
+			spec->dgl_family = "flux3_klein";
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_KREA2:
-			build_krea2_cmd(data);
+			spec->family_name = "Krea-2";
+			spec->dgl_family = "krea2";
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_MOSS_IMAGE:
-			build_moss_image_cmd(data);
+			spec->family_name = "MOSS-Image";
+			spec->dgl_family = "moss_image";
+			spec->moss_skip_layer = TRUE;
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_QWEN_IMAGE_2_1:
-			build_qwen2_1_cmd(data);
+			spec->family_name = "Qwen Image 2.1";
+			spec->dgl_family = "qwen_image_2_1";
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
+			spec->use_qwen_turbo_sigmas = data->qwen_2_turbo_sigma_preset_enabled;
 			break;
 		case MODEL_FAMILY_QWEN_IMAGE_EDIT_2511:
-			build_qwen_image_edit_2511_cmd(data);
+			spec->family_name = "Qwen Image Edit 2511";
+			spec->dgl_family = "qwen_image";
+			if (data->qwen_zero_cond_t_enabled || has_img) {
+				spec->model_args = "qwen_image_zero_cond_t=true";
+			}
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
+			spec->default_flow_shift = 3.0;
 			break;
 		case MODEL_FAMILY_SD:
-			build_sd_cmd(data);
+			spec->family_name = "SD (1.X/2.X/XL)";
+			spec->dgl_family = NULL;
+			spec->use_family_from = TRUE;
+			spec->use_unet_loader = TRUE;
+			spec->allow_embeddings = TRUE;
+			spec->allow_clip_skip = TRUE;
+			spec->allow_controlnet = TRUE;
+			spec->te_uses_model_path = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_SD3:
-			build_sd3_cmd(data);
+			spec->family_name = "SD 3.X";
+			spec->dgl_family = "sd3";
+			spec->te_uses_model_path = TRUE;
+			spec->use_separate_clip_l = TRUE;
+			spec->use_separate_clip_g = TRUE;
+			spec->use_t5_path = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_Z_IMAGE:
-			build_z_image_cmd(data);
+			spec->family_name = "Z-Image";
+			if (is_selected_value(data->vae_filename)) {
+				spec->dgl_family = "z_image";
+				spec->allow_controlnet = TRUE;
+				spec->z_image_cnet = TRUE;
+			} else {
+				spec->dgl_family = "z_image_l2p";
+				spec->wtype = "bf16";
+			}
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		default:
 			g_printerr("[WIP] Model family index %d is not implemented yet.\n", data->checkpoint_family_index);
 			return FALSE;
 	}
 
-	if (data->sd_cmd_array->len == 0) {
-		g_printerr("[WIP] Command builder produced no arguments for model family index %d.\n", data->checkpoint_family_index);
-		return FALSE;
+	gboolean is_controlnet = want_cnet && spec->allow_controlnet;
+	gboolean is_adetailer_existing = want_adetailer && has_img && !is_controlnet;
+	gboolean is_adetailer_generated = want_adetailer && !is_adetailer_existing;
+	gboolean is_inpaint = want_inpaint && !is_controlnet;
+
+	if (data->detector_enabled && !is_selected_value(data->detector_filename)) {
+		if (data->win != NULL) {
+			show_simple_message(data->win, "No detector model selected.",
+				"ADetailer is enabled, but no detector model is selected.\nADetailer will be skipped.", 1);
+		}
 	}
 
-	g_ptr_array_add(data->sd_cmd_array, NULL);
-
-	if (data->update_cache_enabled) {
-		update_cache(data);
+	if (is_inpaint && check_file_exists(MASK_IMG_PATH, 0) != 1) {
+		if (data->win != NULL) {
+			show_simple_message(data->win, "Could not find mask image.",
+				"Please check that you’ve saved the mask image.", 1);
+		}
+		is_inpaint = FALSE;
 	}
 
-	if (data->app_data && data->app_data->verbose_bool == ENABLED_OPT && data->sd_cmd_array != NULL) {
-		char *final_cmd = g_strjoinv(" ", (char **)data->sd_cmd_array->pdata);
-		g_print("Executing: %s\n", final_cmd);
-		g_free(final_cmd);
+	if (spec->use_unet_loader && data->taesd_enabled) {
+		char *taesd_path = g_strdup_printf("%s/%s", VAES_PATH, TAESD_FILENAME);
+		if (check_file_exists(taesd_path, 0) == 1) {
+			spec->use_taesd = TRUE;
+		} else {
+			g_printerr("Error loading file '%s'. The file must be located in this exact path and have the correct name.\n", taesd_path);
+		}
+		g_free(taesd_path);
 	}
 
+	if (has_img && !is_controlnet && !is_adetailer_existing && !is_inpaint) {
+		switch (data->checkpoint_family_index) {
+			case MODEL_FAMILY_FLUX1:
+				spec->ref_mode = data->kontext_enabled ? REF_KONTEXT : REF_IMG2IMG;
+				break;
+			case MODEL_FAMILY_FLUX2:
+			case MODEL_FAMILY_FLUX3:
+				spec->ref_mode = REF_FLUX_EDIT;
+				break;
+			case MODEL_FAMILY_KREA2:
+				spec->ref_mode = REF_KREA2_EDIT;
+				break;
+			case MODEL_FAMILY_MOSS_IMAGE:
+				spec->ref_mode = REF_MOSS_INLINE;
+				break;
+			case MODEL_FAMILY_QWEN_IMAGE_2_1:
+				spec->ref_mode = REF_QWEN21_EDIT;
+				break;
+			case MODEL_FAMILY_QWEN_IMAGE_EDIT_2511:
+				spec->ref_mode = REF_QWEN_EDIT;
+				break;
+			default:
+				spec->ref_mode = REF_IMG2IMG;
+				break;
+		}
+	}
+
+	if (!is_selected_value(data->checkpoint_filename)) {
+		g_warning("[W] %s requires a base model, but none is selected.", spec->family_name);
+	}
+	if (!spec->te_uses_model_path && !spec->te_uses_clip_l_as_path && !is_selected_value(data->text_enc_filename)) {
+		g_warning("[W] %s requires a text encoder, but none is selected.", spec->family_name);
+	}
+	if (spec->te_uses_clip_l_as_path) {
+		if (!is_selected_value(data->clip_l_filename)) {
+			g_warning("[W] %s requires CLIP-L, but none is selected.", spec->family_name);
+		}
+		if (!is_selected_value(data->text_enc_filename)) {
+			g_warning("[W] %s requires T5-XXL, but none is selected.", spec->family_name);
+		}
+	}
+	if (spec->te_uses_vision && !is_selected_value(data->llm_vision_filename) && has_img && has_gguf_extension(data->text_enc_filename)) {
+		g_warning("[W] %s image editing with a GGUF text encoder may require an LLM vision projector, but none is selected.", spec->family_name);
+	}
+
+	*is_adetailer_existing_out = is_adetailer_existing;
+	*is_adetailer_generated_out = is_adetailer_generated;
+	*is_controlnet_out = is_controlnet;
+	*is_inpaint_out = is_inpaint;
 	return TRUE;
+}
+
+static gboolean prepare_output_paths(GenerationSnapshotData *data, int batch_count)
+{
+	char *out_timestamp = get_time_str();
+	if (!out_timestamp) {
+		g_printerr("Failed to acquire timestamp. Using default value.\nTry restarting the app or deleting the '.cache' folder. If the issue persists, please report it.\n");
+	}
+
+	g_clear_pointer(&data->output_path, g_free);
+	if (data->saved_images == NULL) {
+		data->saved_images = g_ptr_array_new_with_free_func(g_free);
+	} else {
+		g_ptr_array_set_size(data->saved_images, 0);
+	}
+
+	if (batch_count <= 1) {
+		char *output_str = NULL;
+		#ifdef G_OS_WIN32
+			output_str = out_timestamp
+				? g_strdup_printf(".\\outputs\\IMG_%s.png", out_timestamp)
+				: g_strdup(".\\outputs\\IMG.png");
+		#else
+			output_str = out_timestamp
+				? g_strdup_printf("%s/IMG_%s.png", OUTPUTS_PATH, out_timestamp)
+				: g_strdup_printf("%s/IMG.png", OUTPUTS_PATH);
+		#endif
+		data->output_path = get_unique_filepath(output_str);
+		if (data->saved_images != NULL && data->output_path != NULL) {
+			g_ptr_array_add(data->saved_images, g_strdup(data->output_path));
+		}
+	} else {
+		char *base_prefix = NULL;
+		#ifdef G_OS_WIN32
+			base_prefix = out_timestamp
+				? g_strdup_printf(".\\outputs\\IMG_%s", out_timestamp)
+				: g_strdup(".\\outputs\\IMG");
+		#else
+			base_prefix = out_timestamp
+				? g_strdup_printf("%s/IMG_%s", OUTPUTS_PATH, out_timestamp)
+				: g_strdup_printf("%s/IMG", OUTPUTS_PATH);
+		#endif
+
+		char *first_check = g_strdup_printf("%s_00.png", base_prefix);
+		if (g_file_test(first_check, G_FILE_TEST_EXISTS)) {
+			for (int suffix = 2; ; suffix++) {
+				char *cand_prefix = g_strdup_printf("%s_%d", base_prefix, suffix);
+				char *cand_first = g_strdup_printf("%s_00.png", cand_prefix);
+				if (!g_file_test(cand_first, G_FILE_TEST_EXISTS)) {
+					g_free(base_prefix);
+					base_prefix = cand_prefix;
+					g_free(cand_first);
+					break;
+				}
+				g_free(cand_first);
+				g_free(cand_prefix);
+				if (suffix == G_MAXINT) break;
+			}
+		}
+		g_free(first_check);
+
+		data->output_path = g_strdup_printf("%s_%%02d.png", base_prefix);
+		for (int i = 0; i < batch_count; i++) {
+			if (data->saved_images != NULL) {
+				g_ptr_array_add(data->saved_images, g_strdup_printf("%s_%02d.png", base_prefix, i));
+			}
+		}
+		g_free(base_prefix);
+	}
+
+	if (out_timestamp) free(out_timestamp);
+	return data->output_path != NULL;
+}
+
+static void append_sigmas_expr(GString *out, const char *var_name, const char *predict_name, const char *latent_name, const char *steps_name, const DglFamilySpec *spec, gboolean has_flow_shift)
+{
+	if (spec->use_qwen_turbo_sigmas) {
+		g_string_append_printf(out, "    %s = %s\n", var_name, DGL_QWEN_TURBO_SIGMAS);
+	} else if (has_flow_shift) {
+		g_string_append_printf(out, "    %s = make_sigmas(%s, latent = %s, steps = %s, scheduler = scheduler, flow_shift = flow_shift)\n",
+			var_name, predict_name, latent_name, steps_name);
+	} else {
+		g_string_append_printf(out, "    %s = make_sigmas(%s, latent = %s, steps = %s, scheduler = scheduler)\n",
+			var_name, predict_name, latent_name, steps_name);
+	}
+}
+
+static void append_adetailer_functions(GString *out, const DglFamilySpec *spec, gboolean has_flow_shift, gboolean has_tiling, int tw, int th)
+{
+	g_string_append(out, "fn inpaint_patch(image, mask, vae, ad_predict, rng_type, seed");
+	if (!spec->use_qwen_turbo_sigmas) g_string_append(out, ", steps, scheduler");
+	g_string_append(out, ", method, ad_strength");
+	if (has_flow_shift) g_string_append(out, ", flow_shift");
+	g_string_append(out, ") {\n");
+	g_string_append(out, "    pixels = image::to_f32(image, channels = 3)\n");
+	g_string_append(out, "    encode_rng = make_rng(rng_type, seed = seed)\n");
+	g_string_append(out, "    base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng");
+	append_tiling_arg(out, has_tiling, tw, th);
+	g_string_append(out, "))\n");
+	g_string_append(out, "    latent_region = latent_mask(mask, like = base)\n");
+	g_string_append(out, "    rng = make_rng(rng_type, seed = seed)\n");
+	append_sigmas_expr(out, "full_sigmas", "ad_predict", "base", "steps", spec, has_flow_shift);
+	g_string_append(out, "    sigmas = slice_sigmas_by_strength(full_sigmas, ad_strength)\n");
+	g_string_append(out, "    start = add_noise(ad_predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])\n");
+	g_string_append(out, "    denoise_mask = tensor::max_pool2d(latent_region, kernel = [3, 3], padding_before = [1, 1])\n");
+	g_string_append(out, "    latent = sample(start, sigmas, predict = ad_predict, method = method, base = base, denoise_mask = denoise_mask, rng = rng)\n");
+	g_string_append(out, "    return vae_decode(vae, dit_to_vae_latents(vae, latent)");
+	append_tiling_arg(out, has_tiling, tw, th);
+	g_string_append(out, ")\n");
+	g_string_append(out, "}\n\n");
+
+	g_string_append(out, "fn refine_region(canvas, region, vae, ad_predict, rng_type, seed");
+	if (!spec->use_qwen_turbo_sigmas) g_string_append(out, ", steps, scheduler");
+	g_string_append(out, ", method, ad_size, ad_strength, ad_mask_blur");
+	if (has_flow_shift) g_string_append(out, ", flow_shift");
+	g_string_append(out, ") {\n");
+	g_string_append(out, "    origin = region.box[:2]\n");
+	g_string_append(out, "    extent = region.box[2:4]\n");
+	g_string_append(out, "    channels = tensor::shape(canvas)[0]\n");
+	g_string_append(out, "    last = channels - 1\n");
+	g_string_append(out, "    rgb = tensor::index_select(canvas, axis = 0, indices = [0, math::min(1, last), math::min(2, last)])\n");
+	g_string_append(out, "    image_crop = tensor::crop(rgb, axes = [1, 2], start = origin, size = extent)\n");
+	g_string_append(out, "    mask_crop = tensor::crop(region.mask, axes = [1, 2], start = origin, size = extent)\n");
+	g_string_append(out, "    image = tensor::interpolate(image_crop, size = ad_size, axes = [1, 2], mode = \"bilinear\")\n");
+	g_string_append(out, "    mask = tensor::interpolate(mask_crop, size = ad_size, axes = [1, 2], mode = \"nearest_exact\")\n");
+	g_string_append(out, "    region_seed = seed + region.index\n");
+	g_string_append(out, "    patch = inpaint_patch(image, mask, vae, ad_predict, rng_type, region_seed");
+	if (!spec->use_qwen_turbo_sigmas) g_string_append(out, ", steps, scheduler");
+	g_string_append(out, ", method, ad_strength");
+	if (has_flow_shift) g_string_append(out, ", flow_shift");
+	g_string_append(out, ")\n");
+	g_string_append(out, "    radius = math::ceil(ad_mask_blur * 2.5)\n");
+	g_string_append(out, "    feather = tensor::gaussian_blur(region.mask, sigma = ad_mask_blur, radius = radius, axes = [1, 2])\n");
+	g_string_append(out, "    refined = paste_region(rgb, patch, feather, origin, extent)\n");
+	g_string_append(out, "    alpha = canvas[math::min(3, channels):]\n");
+	g_string_append(out, "    return tensor::concat([refined, alpha], axis = 0)\n");
+	g_string_append(out, "}\n\n");
+}
+
+static char *build_model_cache_key(
+	const GenerationSnapshotData *data,
+	const DglFamilySpec *spec,
+	const char *model_full_path,
+	const char *vae_full_path,
+	const char *text_full_path,
+	const char *clip_l_full_path,
+	const char *clip_g_full_path,
+	const char *vision_full_path,
+	const char *tokenizer_full_path,
+	const char *cnet_full_path,
+	const char *detector_full_path,
+	const GPtrArray *loras)
+{
+	GString *key = g_string_sized_new(256);
+	g_string_append_printf(key,
+		"%d|%s|%s|%s|%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%d,%d,%d,%d,%d,%d",
+		data->checkpoint_family_index,
+		spec->dgl_family ? spec->dgl_family : "",
+		spec->model_args ? spec->model_args : "",
+		spec->wtype ? spec->wtype : "",
+		spec->use_taesd ? 1 : 0,
+		model_full_path ? model_full_path : "",
+		vae_full_path ? vae_full_path : "",
+		text_full_path ? text_full_path : "",
+		clip_l_full_path ? clip_l_full_path : "",
+		clip_g_full_path ? clip_g_full_path : "",
+		vision_full_path ? vision_full_path : "",
+		tokenizer_full_path ? tokenizer_full_path : "",
+		cnet_full_path ? cnet_full_path : "",
+		detector_full_path ? detector_full_path : "",
+		data->flash_attn_value,
+		data->model_runtime_backend_index,
+		data->model_param_backend_index,
+		data->te_runtime_backend_index,
+		data->te_param_backend_index,
+		data->vae_runtime_backend_index,
+		data->vae_param_backend_index);
+
+	if (cnet_full_path != NULL) {
+		g_string_append_printf(key, "|cnet_b:%d,%d",
+			data->cnet_runtime_backend_index, data->cnet_param_backend_index);
+	}
+	if (detector_full_path != NULL) {
+		g_string_append_printf(key, "|det_b:%d,%d",
+			data->detector_runtime_backend_index, data->detector_param_backend_index);
+	}
+
+	for (guint i = 0; i < loras->len; i++) {
+		const DglLoraEntry *e = g_ptr_array_index(loras, i);
+		char w_str[G_ASCII_DTOSTR_BUF_SIZE];
+		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
+		g_string_append_printf(key, "|lora:%s=%s", e->path ? e->path : "", w_str);
+	}
+
+	return g_string_free(key, FALSE);
+}
+
+static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key_out)
+{
+	DglFamilySpec spec;
+	gboolean is_adetailer_existing = FALSE;
+	gboolean is_adetailer_generated = FALSE;
+	gboolean is_controlnet = FALSE;
+	gboolean is_inpaint = FALSE;
+
+	if (!build_family_spec(data, &spec, &is_adetailer_existing, &is_adetailer_generated, &is_controlnet, &is_inpaint)) {
+		return NULL;
+	}
+
+	int batch_count = data->batch_count_value > 0 ? data->batch_count_value : DEFAULT_BATCH_COUNT;
+	if (!prepare_output_paths(data, batch_count)) {
+		g_printerr("[E] Failed to prepare output path(s).\n");
+		return NULL;
+	}
+
+	int width = 512;
+	int height = 512;
+	if (data->width_index >= 0 && (size_t)data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
+		width = (int)g_ascii_strtoll(LIST_RESOLUTIONS_STR[data->width_index], NULL, 10);
+	}
+	if (data->height_index >= 0 && (size_t)data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
+		height = (int)g_ascii_strtoll(LIST_RESOLUTIONS_STR[data->height_index], NULL, 10);
+	}
+
+	int steps = data->step_count_value > 0 ? data->step_count_value : DEFAULT_N_STEPS;
+	const char *sampler = (data->sampler_index >= 0 && (size_t)data->sampler_index < LIST_SAMPLES_COUNT - 1)
+		? LIST_SAMPLES[data->sampler_index]
+		: LIST_SAMPLES[DEFAULT_SAMPLER];
+	const char *scheduler = (data->scheduler_index >= 0 && (size_t)data->scheduler_index < LIST_SCHEDULES_COUNT - 1)
+		? LIST_SCHEDULES[data->scheduler_index]
+		: LIST_SCHEDULES[DEFAULT_SCHEDULER];
+
+	double cfg_scale = (isfinite(data->cfg_scale_value) && data->cfg_scale_value > 0.0) ? data->cfg_scale_value : DEFAULT_CFG;
+	gboolean use_cfg = (cfg_scale > 1.0) || is_cfg_pp_sampler(sampler);
+
+	double flow_shift = (isfinite(data->flow_shift_value) && data->flow_shift_value > 0.0) ? data->flow_shift_value : spec.default_flow_shift;
+	gboolean has_flow_shift = (flow_shift > 0.0) && !spec.use_qwen_turbo_sigmas;
+
+	gboolean has_clip_skip = spec.allow_clip_skip && data->clip_skip_value > 0;
+	int tile_w = 0;
+	int tile_h = 0;
+	gboolean has_tiling = parse_vae_tile_size(data->vae_tiling_index, &tile_w, &tile_h);
+
+	gboolean has_hires = !is_adetailer_existing &&
+		data->hires_upscaler_index > 0 &&
+		(size_t)data->hires_upscaler_index < LIST_HIRES_UPSCALERS_COUNT - 1;
+	int hires_width = width;
+	int hires_height = height;
+	int hires_steps = data->hires_steps_value > 0 ? data->hires_steps_value : DEFAULT_HIRES_STEPS;
+	if (has_hires) {
+		double scale = (isfinite(data->hires_scale_value) && data->hires_scale_value >= 1.0 && data->hires_scale_value <= 16.0)
+			? data->hires_scale_value : DEFAULT_HIRES_SCALE;
+		hires_width = ((int)((double)width * scale + 0.5) + 16) / 32 * 32;
+		hires_height = ((int)((double)height * scale + 0.5) + 16) / 32 * 32;
+		if (hires_width < 64) hires_width = 64;
+		if (hires_height < 64) hires_height = 64;
+	}
+
+	gboolean has_adetailer = is_adetailer_existing || is_adetailer_generated;
+	gboolean use_inpaint_concat = is_inpaint && is_inpaint_checkpoint(data->checkpoint_filename);
+
+	GPtrArray *loras = g_ptr_array_new_with_free_func(dgl_lora_entry_free);
+	collect_loras_from_text(loras, data->positive_adapters, data->win);
+	collect_loras_from_text(loras, data->positive_prompt, data->win);
+	if (has_adetailer) {
+		collect_loras_from_text(loras, data->detector_positive_prompt, data->win);
+	}
+
+	char *dgl_pos_prompt = build_dgl_prompt(data->positive_prompt, data->positive_adapters, spec.allow_embeddings);
+	char *dgl_neg_prompt = build_dgl_prompt(data->negative_prompt, data->negative_adapters, spec.allow_embeddings);
+
+	char *dgl_detail_pos = NULL;
+	char *dgl_detail_neg = NULL;
+	if (has_adetailer) {
+		if (!is_string_blank(data->detector_positive_prompt)) {
+			dgl_detail_pos = build_dgl_prompt(data->detector_positive_prompt, data->positive_adapters, spec.allow_embeddings);
+		} else {
+			dgl_detail_pos = g_strdup(dgl_pos_prompt);
+		}
+
+		if (!is_string_blank(data->detector_negative_prompt)) {
+			dgl_detail_neg = build_dgl_prompt(data->detector_negative_prompt, data->negative_adapters, spec.allow_embeddings);
+		} else {
+			dgl_detail_neg = g_strdup(dgl_neg_prompt);
+		}
+	}
+
+	if (spec.ref_mode == REF_MOSS_INLINE && strstr(dgl_pos_prompt, "<image:") == NULL) {
+		char *with_img = dgl_pos_prompt[0] != '\0'
+			? g_strdup_printf("<image:subject> %s", dgl_pos_prompt)
+			: g_strdup("<image:subject>");
+		g_free(dgl_pos_prompt);
+		dgl_pos_prompt = with_img;
+	}
+
+	gboolean need_fit_ref = (spec.ref_mode == REF_KONTEXT || spec.ref_mode == REF_FLUX_EDIT ||
+		spec.ref_mode == REF_KREA2_EDIT || spec.ref_mode == REF_QWEN21_EDIT || spec.ref_mode == REF_QWEN_EDIT);
+	gboolean need_fit_canvas = (spec.ref_mode == REF_IMG2IMG || is_inpaint || is_controlnet);
+	gboolean need_latent_mask = (is_inpaint || has_adetailer);
+	gboolean need_slice_sigmas = (spec.ref_mode == REF_IMG2IMG || is_inpaint || has_hires || has_adetailer);
+
+	char *model_full_path = is_selected_value(data->checkpoint_filename)
+		? g_strdup_printf("%s/%s", CHECKPOINTS_PATH, data->checkpoint_filename)
+		: g_strdup("");
+	char *vae_full_path = NULL;
+	if (spec.use_taesd) {
+		vae_full_path = g_strdup_printf("%s/%s", VAES_PATH, TAESD_FILENAME);
+	} else if (is_selected_value(data->vae_filename)) {
+		vae_full_path = g_strdup_printf("%s/%s", VAES_PATH, data->vae_filename);
+	}
+	char *text_full_path = is_selected_value(data->text_enc_filename)
+		? g_strdup_printf("%s/%s", TEXT_ENCODERS_PATH, data->text_enc_filename)
+		: NULL;
+	char *clip_l_full_path = (spec.use_separate_clip_l && is_selected_value(data->clip_l_filename))
+		? g_strdup_printf("%s/%s", CLIPS_PATH, data->clip_l_filename)
+		: NULL;
+	char *clip_g_full_path = (spec.use_separate_clip_g && is_selected_value(data->clip_g_filename))
+		? g_strdup_printf("%s/%s", CLIPS_PATH, data->clip_g_filename)
+		: NULL;
+	char *vision_full_path = (spec.te_uses_vision && is_selected_value(data->llm_vision_filename))
+		? g_strdup_printf("%s/%s", LLM_VISION_PATH, data->llm_vision_filename)
+		: NULL;
+	char *tokenizer_full_path = (spec.te_uses_tokenizer && is_selected_value(data->tokenizer_filename))
+		? g_strdup_printf("%s/%s", TOKENIZER_PATH, data->tokenizer_filename)
+		: NULL;
+	char *cnet_full_path = is_controlnet
+		? g_strdup_printf("%s/%s", CONTROLNET_PATH, data->cnet_filename)
+		: NULL;
+	char *detector_full_path = has_adetailer
+		? g_strdup_printf("%s/%s", DETECTOR_PATH, data->detector_filename)
+		: NULL;
+
+	GString *script = g_string_sized_new(4096);
+	g_string_append(script, DGL_VERSION_HEADER);
+	g_string_append(script, "\nvar {\n");
+	append_var_string(script, "model_path", model_full_path);
+	if (vae_full_path != NULL) append_var_string(script, "vae_path", vae_full_path);
+	if (text_full_path != NULL) append_var_string(script, "text_path", text_full_path);
+	if (clip_l_full_path != NULL) append_var_string(script, "clip_l_path", clip_l_full_path);
+	if (clip_g_full_path != NULL) append_var_string(script, "clip_g_path", clip_g_full_path);
+	if (vision_full_path != NULL) append_var_string(script, "vision_path", vision_full_path);
+	if (tokenizer_full_path != NULL) append_var_string(script, "tokenizer_path", tokenizer_full_path);
+	if (cnet_full_path != NULL) append_var_string(script, "cnet_path", cnet_full_path);
+	if (detector_full_path != NULL) append_var_string(script, "detector_path", detector_full_path);
+	if (has_input_image(data) && (spec.ref_mode != REF_NONE || is_controlnet || is_inpaint || is_adetailer_existing)) {
+		append_var_string(script, "input_path", data->img2img_file_path);
+	}
+	if (is_inpaint) append_var_string(script, "mask_path", MASK_IMG_PATH);
+
+	for (guint i = 0; i < loras->len; i++) {
+		DglLoraEntry *e = g_ptr_array_index(loras, i);
+		char var_name[32];
+		g_snprintf(var_name, sizeof(var_name), "lora_%u_path", i);
+		append_var_string(script, var_name, e->path);
+	}
+
+	if (!is_adetailer_existing) {
+		append_var_string(script, "prompt", dgl_pos_prompt);
+		if (use_cfg) {
+			append_var_string(script, "negative_prompt", dgl_neg_prompt);
+		}
+	}
+	if (has_adetailer) {
+		append_var_string(script, "detail_prompt", dgl_detail_pos);
+		if (use_cfg) {
+			append_var_string(script, "detail_negative_prompt", dgl_detail_neg);
+		}
+	}
+
+	gint64 base_seed = data->seed_value >= 0 ? data->seed_value : 0;
+	gboolean need_base_seed_var = !is_adetailer_existing &&
+		((is_controlnet && spec.z_image_cnet) || is_inpaint || spec.ref_mode == REF_IMG2IMG || need_fit_ref);
+	if (need_base_seed_var) {
+		g_string_append_printf(script, "    base_seed = %" G_GINT64_FORMAT "\n", base_seed);
+	}
+	append_var_string(script, "rng_type", "cuda");
+	if (!is_adetailer_existing) {
+		g_string_append_printf(script, "    width = %d\n", width);
+		g_string_append_printf(script, "    height = %d\n", height);
+	}
+	if (!spec.use_qwen_turbo_sigmas) {
+		g_string_append_printf(script, "    steps = %d\n", steps);
+	}
+	if (use_cfg) {
+		append_var_double(script, "cfg_scale", "%.1f", cfg_scale);
+	}
+	append_var_string(script, "method", sampler);
+	if (!spec.use_qwen_turbo_sigmas) {
+		append_var_string(script, "scheduler", scheduler);
+	}
+	if (spec.ref_mode == REF_IMG2IMG || is_inpaint) {
+		double denoise = isfinite(data->denoise_strength_value) ? data->denoise_strength_value : DEFAULT_DENOISE;
+		append_var_double(script, "strength", "%.2f", denoise);
+	}
+	if (is_controlnet) {
+		double cnet_str = isfinite(data->cnet_strength_value) ? data->cnet_strength_value : DEFAULT_CNET_STRENGTH;
+		append_var_double(script, "cnet_strength", "%.2f", cnet_str);
+	}
+	if (has_flow_shift) {
+		append_var_double(script, "flow_shift", "%.1f", flow_shift);
+	}
+	if (has_clip_skip) {
+		g_string_append_printf(script, "    clip_skip = %d\n", data->clip_skip_value);
+	}
+	if (has_hires) {
+		double hires_denoise = isfinite(data->hires_denoise_value) ? data->hires_denoise_value : DEFAULT_HIRES_DENOISE_STR;
+		g_string_append_printf(script, "    hires_width = %d\n", hires_width);
+		g_string_append_printf(script, "    hires_height = %d\n", hires_height);
+		if (!spec.use_qwen_turbo_sigmas) {
+			g_string_append_printf(script, "    hires_steps = %d\n", hires_steps);
+		}
+		append_var_double(script, "hires_strength", "%.2f", hires_denoise);
+	}
+	if (has_adetailer) {
+		int ad_res = data->detector_inpaint_size_value > 0 ? data->detector_inpaint_size_value : DEFAULT_DETECTOR_INPAINT_SIZE;
+		int ad_in = data->detector_input_size_value > 0 ? data->detector_input_size_value : DEFAULT_DETECTOR_INPUT_SIZE;
+		int ad_pad = data->detector_inpaint_padding_value > 0 ? data->detector_inpaint_padding_value : DEFAULT_DETECTOR_INPAINT_PADDING;
+		int ad_blur = data->detector_mask_blur_value > 0 ? data->detector_mask_blur_value : DEFAULT_DETECTOR_MASK_BLUR;
+		double ad_conf = isfinite(data->detector_confidence_value) ? data->detector_confidence_value : DEFAULT_DETECTOR_CONFIDENCE;
+		double ad_denoise = isfinite(data->detector_denoise_value) ? data->detector_denoise_value : DEFAULT_DETECTOR_DENOISE;
+		g_string_append_printf(script, "    ad_width = %d\n", ad_res);
+		g_string_append_printf(script, "    ad_height = %d\n", ad_res);
+		g_string_append_printf(script, "    ad_size = [%d, %d]\n", ad_res, ad_res);
+		append_var_double(script, "ad_confidence", "%.2f", ad_conf);
+		g_string_append_printf(script, "    ad_input_size = %d\n", ad_in);
+		g_string_append_printf(script, "    ad_padding = %d\n", ad_pad);
+		append_var_double(script, "ad_strength", "%.2f", ad_denoise);
+		g_string_append_printf(script, "    ad_mask_blur = %d\n", ad_blur);
+	}
+
+	g_string_append(script, "    jobs = [\n");
+	guint n_jobs = (data->saved_images != NULL && data->saved_images->len > 0) ? data->saved_images->len : 1;
+	for (guint i = 0; i < n_jobs; i++) {
+		const char *out_p = (data->saved_images != NULL && i < data->saved_images->len)
+			? (const char *)g_ptr_array_index(data->saved_images, i)
+			: data->output_path;
+		g_string_append_printf(script, "        {seed = %" G_GINT64_FORMAT ", path = ", safe_seed_offset(base_seed, i));
+		append_json_string(script, out_p);
+		g_string_append(script, i + 1 < n_jobs ? "},\n" : "}\n");
+	}
+	g_string_append(script, "    ]\n");
+	g_string_append(script, "}\n\n");
+
+	if (need_fit_ref) g_string_append(script, DGL_FN_FIT_REFERENCE_AREA);
+	if (need_fit_canvas) g_string_append(script, DGL_FN_FIT_CANVAS);
+	if (need_latent_mask) g_string_append(script, DGL_FN_LATENT_MASK);
+	if (need_slice_sigmas) g_string_append(script, DGL_FN_SLICE_SIGMAS);
+	if (is_controlnet && spec.z_image_cnet) g_string_append(script, DGL_FN_Z_IMAGE_CONTROL_HINT);
+	if (has_adetailer) {
+		g_string_append(script, DGL_FN_ADETAILER_HELPERS);
+		append_adetailer_functions(script, &spec, has_flow_shift, has_tiling, tile_w, tile_h);
+	}
+
+	if (is_adetailer_existing) {
+		g_string_append(script, "fn run_job(job, input_image, regions, vae, ad_predict, rng_type");
+		if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps, scheduler");
+		g_string_append(script, ", method, ad_size, ad_strength, ad_mask_blur");
+		if (has_flow_shift) g_string_append(script, ", flow_shift");
+		g_string_append(script, ") {\n");
+		g_string_append(script, "    refined = fold(regions, input_image, process = refine_region, vae = vae, ad_predict = ad_predict, rng_type = rng_type, seed = job.seed");
+		if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps = steps, scheduler = scheduler");
+		g_string_append(script, ", method = method, ad_size = ad_size, ad_strength = ad_strength, ad_mask_blur = ad_mask_blur");
+		if (has_flow_shift) g_string_append(script, ", flow_shift = flow_shift");
+		g_string_append(script, ")\n");
+		g_string_append(script, "    image::save(job.path, refined)\n");
+		g_string_append(script, "    return job.seed\n");
+		g_string_append(script, "}\n\n");
+	} else {
+		g_string_append(script, "fn run_job(job, vae, base, sampling_predict, rng_type");
+		if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps, scheduler");
+		g_string_append(script, ", method");
+		if (spec.ref_mode == REF_IMG2IMG || is_inpaint) g_string_append(script, ", strength");
+		if (is_inpaint) g_string_append(script, ", denoise_mask");
+		if (has_flow_shift) g_string_append(script, ", flow_shift");
+		if (has_hires) {
+			g_string_append(script, ", hires_predict, hires_width, hires_height");
+			if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", hires_steps");
+			g_string_append(script, ", hires_strength");
+			if (is_inpaint) g_string_append(script, ", hires_denoise_mask");
+		}
+		if (is_adetailer_generated) {
+			g_string_append(script, ", detector, ad_predict, ad_size, ad_confidence, ad_input_size, ad_padding, ad_strength, ad_mask_blur");
+		}
+		g_string_append(script, ") {\n");
+		append_sigmas_expr(script, "full_sigmas", "sampling_predict", "base", "steps", &spec, has_flow_shift);
+		if (spec.ref_mode == REF_IMG2IMG || is_inpaint) {
+			g_string_append(script, "    sigmas = slice_sigmas_by_strength(full_sigmas, strength)\n");
+		} else {
+			g_string_append(script, "    sigmas = full_sigmas\n");
+		}
+		g_string_append(script, "    rng = make_rng(rng_type, seed = job.seed)\n");
+		g_string_append(script, "    start = add_noise(sampling_predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])\n");
+		if (is_inpaint) {
+			g_string_append(script, "    latent = sample(start, sigmas, predict = sampling_predict, method = method, base = base, denoise_mask = denoise_mask, rng = rng)\n");
+		} else {
+			g_string_append(script, "    latent = sample(start, sigmas, predict = sampling_predict, method = method, rng = rng)\n");
+		}
+
+		if (has_hires) {
+			int hi = data->hires_upscaler_index;
+			if (hi == 1 || hi == 5) {
+				const char *px_mode = (hi == 1) ? "lanczos" : "nearest";
+				g_string_append(script, "    first_image = vae_decode(vae, dit_to_vae_latents(vae, latent)");
+				append_tiling_arg(script, has_tiling, tile_w, tile_h);
+				g_string_append(script, ")\n");
+				g_string_append_printf(script, "    upscaled_image = tensor::interpolate(first_image, size = [hires_width, hires_height], axes = [1, 2], mode = \"%s\")\n", px_mode);
+				g_string_append(script, "    hires_encode_rng = make_rng(rng_type, seed = job.seed)\n");
+				g_string_append(script, "    hires_base = vae_to_dit_latents(vae, vae_encode(vae, image::to_f32(upscaled_image, channels = 3), rng = hires_encode_rng");
+				append_tiling_arg(script, has_tiling, tile_w, tile_h);
+				g_string_append(script, "))\n");
+			} else {
+				const char *lat_mode = (hi == 3) ? "nearest" : "bilinear";
+				const char *aa_arg = (hi == 4) ? ", antialias = true" : "";
+				g_string_append(script, "    hires_shape = latent_shape(vae, width = hires_width, height = hires_height)\n");
+				g_string_append_printf(script, "    hires_base = tensor::interpolate(latent, size = [hires_shape[0], hires_shape[1]], mode = \"%s\"%s)\n", lat_mode, aa_arg);
+			}
+			g_string_append(script, "    hires_rng = make_rng(rng_type, seed = job.seed)\n");
+			append_sigmas_expr(script, "hires_full_sigmas", "hires_predict", "hires_base", "hires_steps", &spec, has_flow_shift);
+			g_string_append(script, "    hires_sigmas = slice_sigmas_by_strength(hires_full_sigmas, hires_strength)\n");
+			g_string_append(script, "    hires_start = add_noise(hires_predict, hires_base, tensor::randn_like(hires_base, rng = hires_rng), sigma = hires_sigmas[0])\n");
+			if (is_inpaint) {
+				g_string_append(script, "    hires_latent = sample(hires_start, hires_sigmas, predict = hires_predict, method = method, base = hires_base, denoise_mask = hires_denoise_mask, rng = hires_rng)\n");
+			} else {
+				g_string_append(script, "    hires_latent = sample(hires_start, hires_sigmas, predict = hires_predict, method = method, rng = hires_rng)\n");
+			}
+			g_string_append(script, "    image = vae_decode(vae, dit_to_vae_latents(vae, hires_latent)");
+			append_tiling_arg(script, has_tiling, tile_w, tile_h);
+			g_string_append(script, ")\n");
+		} else {
+			g_string_append(script, "    image = vae_decode(vae, dit_to_vae_latents(vae, latent)");
+			append_tiling_arg(script, has_tiling, tile_w, tile_h);
+			g_string_append(script, ")\n");
+		}
+
+		if (is_adetailer_generated) {
+			g_string_append(script, "    detections = detections::detect(detector, image, input_size = ad_input_size, confidence = ad_confidence)\n");
+			g_string_append(script, "    selected = detections::filter(image, detections, top_k = 4)\n");
+			g_string_append(script, "    masks = map(detections::box_masks(image, selected), process = dilate)\n");
+			g_string_append(script, "    regions = regions::plan_mask_crops(masks, aspect = ad_size, padding = ad_padding)\n");
+			g_string_append(script, "    final_image = fold(regions, image, process = refine_region, vae = vae, ad_predict = ad_predict, rng_type = rng_type, seed = job.seed");
+			if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps = steps, scheduler = scheduler");
+			g_string_append(script, ", method = method, ad_size = ad_size, ad_strength = ad_strength, ad_mask_blur = ad_mask_blur");
+			if (has_flow_shift) g_string_append(script, ", flow_shift = flow_shift");
+			g_string_append(script, ")\n");
+			g_string_append(script, "    image::save(job.path, final_image)\n");
+		} else {
+			g_string_append(script, "    image::save(job.path, image)\n");
+		}
+		g_string_append(script, "    return job.seed\n");
+		g_string_append(script, "}\n\n");
+	}
+
+	g_string_append(script, "fn main() {\n");
+
+	const char *diff_loader = spec.use_unet_loader ? "load_unet" : "load_dit";
+	const char *diff_fa = get_flash_attn_mode(data->flash_attn_value, TRUE);
+	const char *other_fa = get_flash_attn_mode(data->flash_attn_value, FALSE);
+
+	g_string_append_printf(script, "    model_0 = %s(model_path", diff_loader);
+	append_loader_common_opts(
+		script, spec.dgl_family, FALSE, spec.wtype, spec.model_args,
+		data->model_runtime_backend_index, data->model_param_backend_index, diff_fa
+	);
+	g_string_append(script, ")\n");
+
+	const char *te_primary_var = "model_path";
+	if (spec.te_uses_model_path) {
+		te_primary_var = "model_path";
+	} else if (spec.te_uses_clip_l_as_path) {
+		if (clip_l_full_path != NULL) {
+			te_primary_var = "clip_l_path";
+		} else if (text_full_path != NULL) {
+			te_primary_var = "text_path";
+		} else {
+			te_primary_var = "model_path";
+		}
+	} else {
+		te_primary_var = (text_full_path != NULL) ? "text_path" : "model_path";
+	}
+
+	g_string_append_printf(script, "    text_0 = load_text_encoder(%s", te_primary_var);
+	append_loader_common_opts(script, spec.dgl_family, spec.use_family_from, spec.wtype, spec.model_args,
+		data->te_runtime_backend_index, data->te_param_backend_index, other_fa);
+	if (clip_l_full_path != NULL) g_string_append(script, ", clip_l_path = clip_l_path");
+	if (clip_g_full_path != NULL) g_string_append(script, ", clip_g_path = clip_g_path");
+	if (spec.use_t5_path && text_full_path != NULL) g_string_append(script, ", t5_path = text_path");
+	if (vision_full_path != NULL) g_string_append(script, ", vision_path = vision_path");
+	if (tokenizer_full_path != NULL) g_string_append(script, ", tokenizer = tokenizer_path");
+	g_string_append(script, ")\n");
+
+	const char *vae_loader = spec.use_taesd ? "load_tae" : "load_vae";
+	const char *vae_var = (vae_full_path != NULL) ? "vae_path" : "model_path";
+	g_string_append_printf(script, "    vae = %s(%s", vae_loader, vae_var);
+	append_loader_common_opts(script, spec.dgl_family, spec.use_family_from, spec.wtype, spec.model_args,
+		data->vae_runtime_backend_index, data->vae_param_backend_index, other_fa);
+	g_string_append(script, ")\n");
+
+	for (guint i = 0; i < loras->len; i++) {
+		DglLoraEntry *e = g_ptr_array_index(loras, i);
+		char w_str[G_ASCII_DTOSTR_BUF_SIZE];
+		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
+		g_string_append_printf(script, "    lora_%u = load_lora(lora_%u_path)\n", i, i);
+		g_string_append_printf(script, "    model_%u = apply_lora(model_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
+		if (spec.apply_lora_to_text) {
+			g_string_append_printf(script, "    text_%u = apply_lora(text_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
+		}
+	}
+
+	char final_model_var[32];
+	char final_text_var[32];
+	g_snprintf(final_model_var, sizeof(final_model_var), "model_%u", loras->len);
+	g_snprintf(final_text_var, sizeof(final_text_var), "text_%u", spec.apply_lora_to_text ? loras->len : 0);
+
+	if (is_controlnet) {
+		g_string_append(script, "    control = controlnet::load(cnet_path");
+		append_loader_common_opts(script, spec.z_image_cnet ? "z_image" : NULL, FALSE, NULL, NULL,
+			data->cnet_runtime_backend_index, data->cnet_param_backend_index, other_fa);
+		g_string_append(script, ")\n");
+	}
+
+	if (has_adetailer) {
+		g_string_append(script, "    detector = load_detector(detector_path");
+		const char *det_backend = get_explicit_backend(data->detector_runtime_backend_index);
+		if (det_backend != NULL) g_string_append_printf(script, ", backend = \"%s\"", det_backend);
+		const char *det_pbackend = get_explicit_backend(data->detector_param_backend_index);
+		if (det_pbackend != NULL) g_string_append_printf(script, ", params_backend = \"%s\"", det_pbackend);
+		g_string_append(script, ")\n");
+
+		g_string_append_printf(script, "    ad_pos_cond = encode_prompt(%s, detail_prompt, width = ad_width, height = ad_height%s)\n",
+			final_text_var, has_clip_skip ? ", clip_skip = clip_skip" : "");
+		if (use_cfg) {
+			g_string_append_printf(script, "    ad_neg_cond = encode_prompt(%s, detail_negative_prompt, width = ad_width, height = ad_height%s)\n",
+				final_text_var, has_clip_skip ? ", clip_skip = clip_skip" : "");
+			g_string_append_printf(script, "    ad_pos_pred = predictor(%s, ad_pos_cond)\n", final_model_var);
+			g_string_append_printf(script, "    ad_neg_pred = predictor(%s, ad_neg_cond%s)\n",
+				final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+			g_string_append(script, "    ad_predict = cfg(ad_pos_pred, ad_neg_pred, scale = cfg_scale)\n");
+		} else {
+			g_string_append_printf(script, "    ad_predict = predictor(%s, ad_pos_cond)\n", final_model_var);
+		}
+	}
+
+	if (is_adetailer_existing) {
+		g_string_append(script, "    input_image = image::load(input_path)\n");
+		g_string_append(script, "    detections = detections::detect(detector, input_image, input_size = ad_input_size, confidence = ad_confidence)\n");
+		g_string_append(script, "    selected = detections::filter(input_image, detections, top_k = 4)\n");
+		g_string_append(script, "    masks = map(detections::box_masks(input_image, selected), process = dilate)\n");
+		g_string_append(script, "    regions = regions::plan_mask_crops(masks, aspect = ad_size, padding = ad_padding)\n");
+		g_string_append(script, "    results = map(jobs, process = run_job, input_image = input_image, regions = regions, vae = vae, ad_predict = ad_predict, rng_type = rng_type");
+		if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps = steps, scheduler = scheduler");
+		g_string_append(script, ", method = method, ad_size = ad_size, ad_strength = ad_strength, ad_mask_blur = ad_mask_blur");
+		if (has_flow_shift) g_string_append(script, ", flow_shift = flow_shift");
+		g_string_append(script, ")\n");
+		g_string_append(script, "    return results\n");
+		g_string_append(script, "}\n");
+	} else {
+		gboolean use_ref_latents = FALSE;
+		const char *ref_index_mode = NULL;
+		const char *media_var = NULL;
+		gboolean use_moss_binding = FALSE;
+
+		if (is_controlnet) {
+			g_string_append(script, "    cnet_source = image::load(input_path)\n");
+			g_string_append(script, "    cnet_fitted = fit_canvas(cnet_source, width, height, mode = \"bilinear\")\n");
+			if (spec.z_image_cnet) {
+				g_string_append(script, "    cnet_rng = make_rng(rng_type, seed = base_seed)\n");
+				g_string_append(script, "    cnet_hint = z_image_control_hint(vae, image::to_f32(cnet_fitted, channels = 3), cnet_rng)\n");
+			} else {
+				g_string_append(script, "    cnet_hint = image::to_f32(cnet_fitted, channels = 3)\n");
+			}
+			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
+		} else if (is_inpaint) {
+			g_string_append(script, "    input_raw = image::load(input_path)\n");
+			g_string_append(script, "    source_img = fit_canvas(input_raw, width, height, mode = \"bilinear\")\n");
+			g_string_append(script, "    mask_gray = tensor::grayscale(image::load(mask_path), axis = 0)\n");
+			g_string_append(script, "    mask_bin = tensor::threshold(mask_gray, threshold = 128, low = 0, high = 255)\n");
+			g_string_append(script, "    mask_region = fit_canvas(mask_bin, width, height, mode = \"nearest_exact\")\n");
+			g_string_append(script, "    src_pixels = image::to_f32(source_img, channels = 3)\n");
+			g_string_append(script, "    encode_rng = make_rng(rng_type, seed = base_seed)\n");
+			g_string_append(script, "    base_latent = vae_to_dit_latents(vae, vae_encode(vae, src_pixels, rng = encode_rng");
+			append_tiling_arg(script, has_tiling, tile_w, tile_h);
+			g_string_append(script, "))\n");
+			g_string_append(script, "    region_latent = latent_mask(mask_region, like = base_latent)\n");
+			g_string_append(script, "    denoise_mask = tensor::max_pool2d(region_latent, kernel = [3, 3], padding_before = [1, 1])\n");
+			if (use_inpaint_concat) {
+				g_string_append(script, "    masked_pixels = tensor::lerp(src_pixels, 0.5, image::to_f32(mask_region))\n");
+				g_string_append(script, "    cond_image = vae_to_dit_latents(vae, vae_encode(vae, masked_pixels, rng = encode_rng");
+				append_tiling_arg(script, has_tiling, tile_w, tile_h);
+				g_string_append(script, "))\n");
+				g_string_append(script, "    concat_cond = tensor::concat([region_latent, cond_image], axis = 2)\n");
+			}
+		} else if (spec.ref_mode == REF_IMG2IMG) {
+			g_string_append(script, "    input_raw = image::load(input_path)\n");
+			g_string_append(script, "    source_img = fit_canvas(input_raw, width, height, mode = \"bilinear\")\n");
+			g_string_append(script, "    encode_rng = make_rng(rng_type, seed = base_seed)\n");
+			g_string_append(script, "    base_latent = vae_to_dit_latents(vae, vae_encode(vae, image::to_f32(source_img, channels = 3), rng = encode_rng");
+			append_tiling_arg(script, has_tiling, tile_w, tile_h);
+			g_string_append(script, "))\n");
+		} else if (spec.ref_mode == REF_MOSS_INLINE) {
+			g_string_append(script, "    subject_image = image::load(input_path)\n");
+			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
+			use_moss_binding = TRUE;
+		} else if (need_fit_ref) {
+			int ref_channels = (spec.ref_mode == REF_QWEN21_EDIT) ? 4 : 3;
+			int ref_factor = (spec.ref_mode == REF_QWEN21_EDIT || spec.ref_mode == REF_QWEN_EDIT) ? 32 : 16;
+			g_string_append(script, "    reference_0 = image::load(input_path)\n");
+			g_string_append(script, "    encode_rng = make_rng(rng_type, seed = base_seed)\n");
+			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
+			g_string_append_printf(script, "    reference_0_original = image::to_f32(reference_0, channels = %d)\n", ref_channels);
+			if (spec.ref_mode == REF_QWEN21_EDIT) {
+				g_string_append_printf(script, "    reference_0_pixels = fit_reference_area(reference_0_original, width * height, %d, mode = \"bilinear\")\n", ref_factor);
+			} else {
+				g_string_append_printf(script, "    reference_0_pixels = fit_reference_area(reference_0_original, math::min(1048576, width * height), %d, mode = \"bilinear\")\n", ref_factor);
+			}
+			g_string_append(script, "    reference_latent_0 = vae_to_dit_latents(vae, vae_encode(vae, reference_0_pixels, rng = encode_rng");
+			append_tiling_arg(script, has_tiling, tile_w, tile_h);
+			g_string_append(script, "))\n");
+			use_ref_latents = TRUE;
+			if (spec.ref_mode != REF_KONTEXT) {
+				ref_index_mode = "increase";
+			}
+			if (spec.ref_mode == REF_KREA2_EDIT || spec.ref_mode == REF_QWEN21_EDIT) {
+				media_var = "reference_0_pixels";
+			} else if (spec.ref_mode == REF_QWEN_EDIT) {
+				media_var = "reference_0_original";
+			}
+		} else {
+			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
+		}
+
+		g_string_append_printf(script, "    pos_cond_raw = encode_prompt(%s, prompt, width = width, height = height", final_text_var);
+		if (has_clip_skip) g_string_append(script, ", clip_skip = clip_skip");
+		if (media_var != NULL) g_string_append_printf(script, ", media = [%s]", media_var);
+		if (use_moss_binding) g_string_append(script, ", image_bindings = {subject = subject_image}");
+		g_string_append(script, ")\n");
+
+		if (use_cfg) {
+			g_string_append_printf(script, "    neg_cond_raw = encode_prompt(%s, negative_prompt, width = width, height = height", final_text_var);
+			if (has_clip_skip) g_string_append(script, ", clip_skip = clip_skip");
+			if (media_var != NULL) g_string_append_printf(script, ", media = [%s]", media_var);
+			g_string_append(script, ")\n");
+		}
+
+		const char *pos_cond_var = "pos_cond_raw";
+		const char *neg_cond_var = "neg_cond_raw";
+		if (is_controlnet) {
+			g_string_append(script, "    pos_cond = controlnet::apply(pos_cond_raw, control, cnet_hint, strength = cnet_strength)\n");
+			pos_cond_var = "pos_cond";
+			if (use_cfg) {
+				g_string_append(script, "    neg_cond = controlnet::apply(neg_cond_raw, control, cnet_hint, strength = cnet_strength)\n");
+				neg_cond_var = "neg_cond";
+			}
+		}
+
+		g_string_append_printf(script, "    pos_pred = predictor(%s, %s", final_model_var, pos_cond_var);
+		if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
+		if (use_ref_latents) {
+			g_string_append(script, ", ref_latents = [reference_latent_0]");
+			if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+		}
+		g_string_append(script, ")\n");
+
+		if (use_cfg) {
+			g_string_append_printf(script, "    neg_pred = predictor(%s, %s", final_model_var, neg_cond_var);
+			if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
+			if (use_ref_latents) {
+				g_string_append(script, ", ref_latents = [reference_latent_0]");
+				if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+			}
+			if (spec.moss_skip_layer) g_string_append(script, ", skip_layers = [22]");
+			g_string_append(script, ")\n");
+			g_string_append(script, "    sampling_predict = cfg(pos_pred, neg_pred, scale = cfg_scale)\n");
+		} else {
+			g_string_append(script, "    sampling_predict = pos_pred\n");
+		}
+
+		const char *hires_predict_var = "sampling_predict";
+		if (has_hires) {
+			if (is_controlnet) {
+				g_string_append(script, "    hires_cnet_fitted = fit_canvas(cnet_source, hires_width, hires_height, mode = \"bilinear\")\n");
+				if (spec.z_image_cnet) {
+					g_string_append(script, "    hires_cnet_rng = make_rng(rng_type, seed = base_seed)\n");
+					g_string_append(script, "    hires_cnet_hint = z_image_control_hint(vae, image::to_f32(hires_cnet_fitted, channels = 3), hires_cnet_rng)\n");
+				} else {
+					g_string_append(script, "    hires_cnet_hint = image::to_f32(hires_cnet_fitted, channels = 3)\n");
+				}
+				g_string_append(script, "    hires_pos_cond = controlnet::apply(pos_cond_raw, control, hires_cnet_hint, strength = cnet_strength)\n");
+				g_string_append_printf(script, "    hires_pos_pred = predictor(%s, hires_pos_cond)\n", final_model_var);
+				if (use_cfg) {
+					g_string_append(script, "    hires_neg_cond = controlnet::apply(neg_cond_raw, control, hires_cnet_hint, strength = cnet_strength)\n");
+					g_string_append_printf(script, "    hires_neg_pred = predictor(%s, hires_neg_cond%s)\n",
+						final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+					g_string_append(script, "    hires_predict = cfg(hires_pos_pred, hires_neg_pred, scale = cfg_scale)\n");
+				} else {
+					g_string_append(script, "    hires_predict = hires_pos_pred\n");
+				}
+				hires_predict_var = "hires_predict";
+			} else if (is_inpaint) {
+				g_string_append(script, "    hires_mask_region = fit_canvas(mask_bin, hires_width, hires_height, mode = \"nearest_exact\")\n");
+				g_string_append(script, "    hires_dummy_base = tensor::zeros(latent_shape(vae, width = hires_width, height = hires_height))\n");
+				g_string_append(script, "    hires_region_latent = latent_mask(hires_mask_region, like = hires_dummy_base)\n");
+				g_string_append(script, "    hires_denoise_mask = tensor::max_pool2d(hires_region_latent, kernel = [3, 3], padding_before = [1, 1])\n");
+				if (use_inpaint_concat) {
+					g_string_append(script, "    hires_src_img = fit_canvas(input_raw, hires_width, hires_height, mode = \"bilinear\")\n");
+					g_string_append(script, "    hires_src_pixels = image::to_f32(hires_src_img, channels = 3)\n");
+					g_string_append(script, "    hires_masked_pixels = tensor::lerp(hires_src_pixels, 0.5, image::to_f32(hires_mask_region))\n");
+					g_string_append(script, "    hires_encode_rng = make_rng(rng_type, seed = base_seed)\n");
+					g_string_append(script, "    hires_cond_image = vae_to_dit_latents(vae, vae_encode(vae, hires_masked_pixels, rng = hires_encode_rng");
+					append_tiling_arg(script, has_tiling, tile_w, tile_h);
+					g_string_append(script, "))\n");
+					g_string_append(script, "    hires_concat_cond = tensor::concat([hires_region_latent, hires_cond_image], axis = 2)\n");
+					g_string_append_printf(script, "    hires_pos_pred = predictor(%s, pos_cond_raw, concat = hires_concat_cond)\n", final_model_var);
+					if (use_cfg) {
+						g_string_append_printf(script, "    hires_neg_pred = predictor(%s, neg_cond_raw, concat = hires_concat_cond%s)\n",
+							final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+						g_string_append(script, "    hires_predict = cfg(hires_pos_pred, hires_neg_pred, scale = cfg_scale)\n");
+					} else {
+						g_string_append(script, "    hires_predict = hires_pos_pred\n");
+					}
+					hires_predict_var = "hires_predict";
+				}
+			}
+		}
+
+		g_string_append(script, "    results = map(jobs, process = run_job, vae = vae, base = base_latent, sampling_predict = sampling_predict, rng_type = rng_type");
+		if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", steps = steps, scheduler = scheduler");
+		g_string_append(script, ", method = method");
+		if (spec.ref_mode == REF_IMG2IMG || is_inpaint) g_string_append(script, ", strength = strength");
+		if (is_inpaint) g_string_append(script, ", denoise_mask = denoise_mask");
+		if (has_flow_shift) g_string_append(script, ", flow_shift = flow_shift");
+		if (has_hires) {
+			g_string_append_printf(script, ", hires_predict = %s, hires_width = hires_width, hires_height = hires_height", hires_predict_var);
+			if (!spec.use_qwen_turbo_sigmas) g_string_append(script, ", hires_steps = hires_steps");
+			g_string_append(script, ", hires_strength = hires_strength");
+			if (is_inpaint) g_string_append(script, ", hires_denoise_mask = hires_denoise_mask");
+		}
+		if (is_adetailer_generated) {
+			g_string_append(script, ", detector = detector, ad_predict = ad_predict, ad_size = ad_size, ad_confidence = ad_confidence, ad_input_size = ad_input_size, ad_padding = ad_padding, ad_strength = ad_strength, ad_mask_blur = ad_mask_blur");
+		}
+		g_string_append(script, ")\n");
+		g_string_append(script, "    return results\n");
+		g_string_append(script, "}\n");
+	}
+
+	if (cache_key_out != NULL) {
+		*cache_key_out = build_model_cache_key(
+			data, &spec,
+			model_full_path, vae_full_path, text_full_path,
+			clip_l_full_path, clip_g_full_path, vision_full_path,
+			tokenizer_full_path, cnet_full_path, detector_full_path,
+			loras);
+	}
+
+	g_free(model_full_path);
+	g_free(vae_full_path);
+	g_free(text_full_path);
+	g_free(clip_l_full_path);
+	g_free(clip_g_full_path);
+	g_free(vision_full_path);
+	g_free(tokenizer_full_path);
+	g_free(cnet_full_path);
+	g_free(detector_full_path);
+	g_free(dgl_pos_prompt);
+	g_free(dgl_neg_prompt);
+	g_free(dgl_detail_pos);
+	g_free(dgl_detail_neg);
+	g_ptr_array_unref(loras);
+
+	return g_string_free(script, FALSE);
+}
+
+char *gen_dgl_script(GenerationSnapshotData *data, char **cache_key_out)
+{
+	if (cache_key_out != NULL) *cache_key_out = NULL;
+	if (data == NULL) {
+		g_printerr("[E] Invalid generation data passed to gen_dgl_script.\n");
+		return NULL;
+	}
+
+	g_clear_pointer(&data->output_path, g_free);
+
+	char *script = build_gen_dgl_source(data, cache_key_out);
+	if (script == NULL) return NULL;
+
+	if (data->update_cache_enabled) update_cache(data);
+
+	return script;
+}
+
+char *gen_upscale_dgl_script(const GenerationSnapshotData *data, const char *input, const char *output)
+{
+	if (data == NULL || input == NULL || output == NULL || !is_selected_value(data->upscaler_filename)) return NULL;
+
+	int repeats = data->upscale_passes_value > 0 ? data->upscale_passes_value : DEFAULT_RP_UPSCALE;
+	char *upscaler_full_path = g_strdup_printf("%s/%s", UPSCALES_PATH, data->upscaler_filename);
+
+	GString *script = g_string_sized_new(512);
+	g_string_append(script, DGL_VERSION_HEADER);
+	g_string_append(script, "\nvar {\n");
+	append_var_string(script, "upscaler_path", upscaler_full_path);
+	append_var_string(script, "input_path", input);
+	append_var_string(script, "output_path", output);
+	g_string_append_printf(script, "    repeats = %d\n", repeats);
+	g_string_append(script, "}\n\n");
+
+	g_string_append(script, DGL_FN_RUN_UPSCALE);
+
+	g_string_append(script, "fn main() {\n");
+	g_string_append(script, "    upscaler = load_upscaler(upscaler_path");
+
+	const char *up_backend = get_explicit_backend(data->upscaler_runtime_backend_index);
+	if (up_backend != NULL) g_string_append_printf(script, ", backend = \"%s\"", up_backend);
+	const char *up_pbackend = get_explicit_backend(data->upscaler_param_backend_index);
+	if (up_pbackend != NULL) g_string_append_printf(script, ", params_backend = \"%s\"", up_pbackend);
+
+	g_string_append(script, ")\n");
+	g_string_append(script, "    image = image::load(input_path)\n");
+	g_string_append(script, "    output = fold(tensor::to_list(tensor::arange(0, repeats)), image, process = run_upscale, upscaler = upscaler)\n");
+	g_string_append(script, "    image::save(output_path, output)\n");
+	g_string_append(script, "    return repeats\n");
+	g_string_append(script, "}\n");
+
+	g_free(upscaler_full_path);
+
+	return g_string_free(script, FALSE);
 }

@@ -2,9 +2,23 @@
 #define STRUCTS_H
 
 #include <gtk/gtk.h>
+#include "stable-diffusion.h"
+
+typedef struct GenerationSnapshotData GenerationSnapshotData;
 
 typedef struct {
 	GtkApplication *app;
+	sd_dgl_ctx_t *dgl_ctx;
+	GThread *worker_thread;
+	GMutex progress_mutex;
+	char *pending_progress_text;
+	char *loaded_model_key;
+	guint progress_idle_id;
+	guint finish_idle_id;
+	gboolean is_shutting_down;
+	gboolean cancel_requested;
+	GtkWidget *generation_label;
+	GenerationSnapshotData *active_job;
 	GString *checkpoint_string;
 	GString *detector_string;
 	GString *vae_string;
@@ -18,10 +32,8 @@ typedef struct {
 	GString *preview_label_string;
 	GString *img2img_file_path;
 	GPtrArray *preview_image_files;
-	GPtrArray *sd_cmd_array;
 	GQueue *job_queue;
 	gboolean is_generating;
-	int sdpid;
 	int checkpoint_family_index;
 	int sampler_index;
 	int scheduler_index;
@@ -62,7 +74,7 @@ typedef struct {
 	int upscaler_param_backend_index;
 	int detector_runtime_backend_index;
 	int detector_param_backend_index;
-	int total_time;
+	double total_time;
 	gint preview_image_index;
 	gint64 seed_value;
 	double cfg_value;
@@ -85,9 +97,10 @@ typedef struct {
 } AppStartData;
 
 typedef struct {
-	int *sdpid;
+	AppStartData *app_data;
 	GQueue *job_queue;
 	GtkWidget *halt_btn;
+	GtkWidget *queue_size_label;
 } CancelAllData;
 
 typedef struct {
@@ -100,11 +113,6 @@ typedef struct {
 	int adapter_type;
 	GtkWidget *box_model_adapters_cards;
 } DropDownAdaptersData;
-
-typedef struct {
-	gchar *result_img_path;
-	gpointer *gen_snapshot_ptr;
-} EndGenerationData;
 
 typedef struct {
 	AppStartData *app_data;
@@ -181,7 +189,7 @@ typedef struct {
 	GtkWidget *win;
 } GenerationData;
 
-typedef struct {
+struct GenerationSnapshotData {
 	AppStartData *app_data;
 	char *checkpoint_filename;
 	char *clip_l_filename;
@@ -194,6 +202,7 @@ typedef struct {
 	char *negative_adapters;
 	char *negative_prompt;
 	char *output_path;
+	char *upscale_tmp_path;
 	char *positive_adapters;
 	char *positive_prompt;
 	char *text_enc_filename;
@@ -220,9 +229,14 @@ typedef struct {
 	gboolean qwen_zero_cond_t_enabled;
 	gboolean taesd_enabled;
 	gboolean update_cache_enabled;
+	gboolean is_upscaling_phase;
+	gboolean process_succeeded;
+	gboolean gen_succeeded;
+	gboolean upscale_failed;
+	guint upscale_index;
 	gint *preview_image_index;
 	GPtrArray *preview_image_files;
-	GPtrArray *sd_cmd_array;
+	GPtrArray *saved_images;
 	GString *preview_label_string;
 	GtkWidget *cancel_all_btn;
 	GtkWidget *checkpoint_dd;
@@ -265,9 +279,9 @@ typedef struct {
 	int vae_runtime_backend_index;
 	int vae_tiling_index;
 	int width_index;
-	int *sdpid;
 	gint64 seed_value;
-} GenerationSnapshotData;
+	gint64 start_time_us;
+};
 
 typedef struct {
 	GtkWidget *win;
@@ -491,53 +505,10 @@ typedef struct {
 } SaveTriggersData;
 
 typedef struct {
-	char read_buffer[4096];
-	int is_img2img_encoding;
-	int img2img_enc_completed;
-	int is_generating_latent;
-	int n_current_image;
-	int n_total_images;
-	int gen_latent_completed;
-	int is_decoding_latents;
-	int n_current_latent;
-	int dec_latents_completed;
-	int n_current_hires;
-	int is_hires_fix;
-	int is_upscaling;
-	int n_current_upscale;
-	int *total_time;
-	int *sdpid;
-	int *verbose_bool;
-	GtkWidget *generation_label;
-	GtkWidget *button;
-	GtkWidget *win;
-	GInputStream *out_pipe_stream;
-	GString *stdout_string;
-} SDProcessOutputData;
-
-typedef struct {
-	int *verbose_bool;
-	GtkWidget *win;
-	int *sdpid;
-	GDataInputStream *err_pipe_stream;
-} SDProcessErrorData;
-
-typedef struct {
 	gchar *trashed_file_path;
 	PreviewImageData *preview_d;
 	GtkWidget *hide_img_btn;
 } SendTrashData;
-
-typedef struct {
-	int sd_pid;
-	gint stdout_fd;
-	char* cmd;
-	char* img_name;
-	GtkButton* gen_btn;
-	GtkWidget* image_widget;
-	GtkWidget* show_img_btn;
-	GtkWidget* halt_btn;
-} StartGenData;
 
 typedef struct {
 	GtkWidget *height_dd;
