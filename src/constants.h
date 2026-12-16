@@ -29,6 +29,7 @@ typedef enum {
 } ModelFamily;
 
 extern const char* APP_NAME_VERSION;
+extern const char* SDCPP_VALIDATED_COMMIT;
 extern const char* APP_AUTHOR;
 extern const char* APP_DESC;
 extern const char* APP_DESC2;

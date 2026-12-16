@@ -2311,6 +2311,15 @@ app_activate (GApplication *app, gpointer user_data)
 int
 main (int argc, char **argv)
 {
+	const char *sdcpp_library_commit = sd_commit();
+	if (g_strcmp0(sdcpp_library_commit, SDCPP_VALIDATED_COMMIT) != 0) {
+		g_error(
+			"[E] stable-diffusion commit mismatch, expected: '%s' loaded: '%s'. Rebuild or reinstall so the two match.",
+			SDCPP_VALIDATED_COMMIT, sdcpp_library_commit
+		);
+		return 1;
+	}
+
 	int a = check_create_base_dirs();
 	if (a != 0) {
 		return 1;
