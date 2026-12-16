@@ -20,8 +20,8 @@ git checkout 786ac39
 # (WEBP and WEBM are disabled because Neural Pixel doesn't support them)
 mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF -DSD_VULKAN=ON -DSD_WEBP=OFF -DSD_WEBM=OFF
 
-# Build
-cmake --build . --config Release
+# Build (Replace the '4' with the number of CPU threads you want to use for the build.)
+CMAKE_BUILD_PARALLEL_LEVEL=4 && cmake --build . --config Release
 ```
 
 ### 2. Clone Neural Pixel
