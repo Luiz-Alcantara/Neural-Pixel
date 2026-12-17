@@ -50,6 +50,7 @@ typedef struct {
 	int taesd_bool;
 	int update_cache_bool;
 	int sound_bool;
+	int apply_lora_to_te_bool;
 	int verbose_bool;
 	int img2img_expanded_bool;
 	int detector_pos_expanded_bool;
@@ -131,6 +132,7 @@ typedef struct {
 	GtkWidget *qwen_zero_cond_t_check;
 	GtkWidget *taesd_check;
 	GtkWidget *update_cache_check;
+	GtkWidget *apply_lora_to_te_check;
 	GtkWidget *width_dd;
 	GtkWidget *height_dd;
 	GtkWidget *sampler_dd;
@@ -229,6 +231,7 @@ struct GenerationSnapshotData {
 	gboolean qwen_zero_cond_t_enabled;
 	gboolean taesd_enabled;
 	gboolean update_cache_enabled;
+	gboolean apply_lora_to_te_enabled;
 	gboolean is_upscaling_phase;
 	gboolean process_succeeded;
 	gboolean gen_succeeded;
@@ -479,6 +482,7 @@ typedef struct {
 	GtkWidget *fa_auto_btn;
 	GtkWidget *taesd_check;
 	GtkWidget *update_cache_check;
+	GtkWidget *apply_lora_to_te_check;
 	GtkWidget *chroma_dit_mask_check;
 	GtkWidget *qwen_zero_cond_t_check;
 	GtkWidget *qwen_2_turbo_sigma_preset_check;

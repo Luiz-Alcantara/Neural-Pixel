@@ -818,6 +818,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 
 	snapshot_data->img2img_file_path = g_strdup(app_data->img2img_file_path ? app_data->img2img_file_path->str : OPTIONAL_ITEMS);
 
+	snapshot_data->apply_lora_to_te_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->apply_lora_to_te_check));
 	snapshot_data->chroma_dit_mask_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->chroma_dit_mask_check));
 	snapshot_data->detector_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->detector_check));
 	snapshot_data->inpaint_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->inpaint_check));

@@ -760,6 +760,7 @@ void reset_default_btn_cb(GtkWidget *btn, gpointer user_data)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->fa_auto_btn), TRUE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->taesd_check), FALSE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->update_cache_check), TRUE);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->apply_lora_to_te_check), FALSE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->chroma_dit_mask_check), TRUE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->qwen_zero_cond_t_check), FALSE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->qwen_2_turbo_sigma_preset_check), FALSE);

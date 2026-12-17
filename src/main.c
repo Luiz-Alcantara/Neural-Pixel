@@ -169,7 +169,7 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *fa_toggle_lab;
 	GtkWidget *box_fa_toggle;
 	GtkWidget *fa_auto_btn, *fa_diffusion_btn, *fa_full_btn;
-	GtkWidget *miscellaneous_lab, *mmap_check, *taesd_check, *update_cache_check, *verbose_check;
+	GtkWidget *miscellaneous_lab, *mmap_check, *taesd_check, *update_cache_check, *verbose_check, *apply_lora_to_te_check;
 	
 	GtkWidget *vae_tiling_separator;
 	GtkWidget *vae_tiling_lab;
@@ -1370,6 +1370,15 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_tooltip_text(GTK_WIDGET(verbose_check), "Print verbose on terminal.");
 	gtk_box_append (GTK_BOX (box_extra_opts_col2), verbose_check);
 
+	apply_lora_to_te_check = gtk_check_button_new_with_label("Apply Lora to Text Enconder");
+	gtk_widget_add_css_class(apply_lora_to_te_check, "custom_check");
+	gtk_widget_set_margin_bottom (apply_lora_to_te_check, MEDIUM_SPACING);
+	gtk_widget_set_halign(apply_lora_to_te_check, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(apply_lora_to_te_check, GTK_ALIGN_CENTER);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(apply_lora_to_te_check), app_data->apply_lora_to_te_bool == 1 ? TRUE : FALSE);
+	gtk_widget_set_tooltip_text(GTK_WIDGET(apply_lora_to_te_check), "Disabling this may fix the issue 'LoRA ... has no matching model weights'.");
+	gtk_box_append (GTK_BOX (box_extra_opts_inner), apply_lora_to_te_check);
+
 	// Set Model-specific Args Widgets
 	
 	model_args_separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
@@ -2083,6 +2092,7 @@ app_activate (GApplication *app, gpointer user_data)
 	reset_d->qwen_zero_cond_t_check = qwen_zero_cond_t_check;
 	reset_d->qwen_2_turbo_sigma_preset_check = qwen_2_turbo_sigma_preset_check;
 	reset_d->verbose_check = verbose_check;
+	reset_d->apply_lora_to_te_check = apply_lora_to_te_check;
 	reset_d->vae_tiling_dd = vae_tiling_dd;
 	reset_d->model_runtime_backend_dd = model_runtime_backend_dd;
 	reset_d->model_parameter_backend_dd = model_parameter_backend_dd;
@@ -2239,6 +2249,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gen_d->qwen_zero_cond_t_check = qwen_zero_cond_t_check;
 	gen_d->taesd_check = taesd_check;
 	gen_d->update_cache_check = update_cache_check;
+	gen_d->apply_lora_to_te_check = apply_lora_to_te_check;
 	gen_d->width_dd = width_dd;
 	gen_d->height_dd = height_dd;
 	gen_d->sampler_dd = sampler_dd;

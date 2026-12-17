@@ -111,6 +111,7 @@ void load_cache_fallback(gpointer user_data)
 	data->mmap_bool = DISABLED_OPT;
 	data->taesd_bool = DISABLED_OPT;
 	data->update_cache_bool = ENABLED_OPT;
+	data->apply_lora_to_te_bool = DISABLED_OPT;
 	data->chroma_dit_mask_bool = ENABLED_OPT;
 	data->qwen_zero_cond_t_bool = DISABLED_OPT;
 	data->qwen_2_turbo_sigma_preset_bool = DISABLED_OPT;
@@ -218,6 +219,7 @@ void load_cache(gpointer user_data)
 		data->mmap_bool = parse_cache_bool(config_table, "mmap_bool", DISABLED_OPT);
 		data->taesd_bool = parse_cache_bool(config_table, "taesd_bool", DISABLED_OPT);
 		data->update_cache_bool = parse_cache_bool(config_table, "update_cache_bool", ENABLED_OPT);
+		data->apply_lora_to_te_bool = parse_cache_bool(config_table, "apply_lora_to_te_bool", DISABLED_OPT);
 		data->chroma_dit_mask_bool = parse_cache_bool(config_table, "chroma_dit_mask_bool", ENABLED_OPT);
 		data->qwen_zero_cond_t_bool = parse_cache_bool(config_table, "qwen_zero_cond_t_bool", DISABLED_OPT);
 		data->qwen_2_turbo_sigma_preset_bool = parse_cache_bool(config_table, "qwen_2_turbo_sigma_preset_bool", DISABLED_OPT);
@@ -427,6 +429,7 @@ void update_cache(GenerationSnapshotData *data)
 	g_string_append_printf(out, "mmap_bool=%d\n", data->mmap_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "taesd_bool=%d\n", data->taesd_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "update_cache_bool=%d\n", ENABLED_OPT);
+	g_string_append_printf(out, "apply_lora_to_te_bool=%d\n", data->apply_lora_to_te_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "chroma_dit_mask_bool=%d\n", data->chroma_dit_mask_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "qwen_zero_cond_t_bool=%d\n", data->qwen_zero_cond_t_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "qwen_2_turbo_sigma_preset_bool=%d\n", data->qwen_2_turbo_sigma_preset_enabled ? ENABLED_OPT : DISABLED_OPT);

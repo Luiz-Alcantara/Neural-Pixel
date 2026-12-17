@@ -421,9 +421,7 @@ static gboolean build_family_spec(const GenerationSnapshotData *data, DglFamilyS
 			spec->family_name = "Anima";
 			spec->dgl_family = "anima";
 			spec->te_uses_tokenizer = TRUE;
-
-			// I disabled it because its crashing the generation.
-			// spec->apply_lora_to_text = TRUE;
+			spec->apply_lora_to_text = TRUE;
 			break;
 		case MODEL_FAMILY_CHROMA:
 			spec->family_name = "Chroma";
@@ -1215,7 +1213,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
 		g_string_append_printf(script, "    lora_%u = load_lora(lora_%u_path)\n", i, i);
 		g_string_append_printf(script, "    model_%u = apply_lora(model_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
-		if (spec.apply_lora_to_text) {
+		if (spec.apply_lora_to_text && data->apply_lora_to_te_enabled) {
 			g_string_append_printf(script, "    text_%u = apply_lora(text_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
 		}
 	}
@@ -1223,7 +1221,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	char final_model_var[32];
 	char final_text_var[32];
 	g_snprintf(final_model_var, sizeof(final_model_var), "model_%u", loras->len);
-	g_snprintf(final_text_var, sizeof(final_text_var), "text_%u", spec.apply_lora_to_text ? loras->len : 0);
+	g_snprintf(final_text_var, sizeof(final_text_var), "text_%u", spec.apply_lora_to_text && data->apply_lora_to_te_enabled ? loras->len : 0);
 
 	if (is_controlnet) {
 		g_string_append(script, "    control = controlnet::load(cnet_path");
