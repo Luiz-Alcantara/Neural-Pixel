@@ -1376,7 +1376,13 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_halign(apply_lora_to_te_check, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(apply_lora_to_te_check, GTK_ALIGN_CENTER);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(apply_lora_to_te_check), app_data->apply_lora_to_te_bool == 1 ? TRUE : FALSE);
-	gtk_widget_set_tooltip_text(GTK_WIDGET(apply_lora_to_te_check), "Disabling this may fix the issue 'LoRA ... has no matching model weights'.");
+	gtk_widget_set_tooltip_text(
+		GTK_WIDGET(apply_lora_to_te_check),
+		"Disabling this may fix the issue\n"
+		"'LoRA ... has no matching model weights'.\n"
+		"It is recommended to keep it enabled for SD 1.5, for\n"
+		"other models, disable it if you get the error above."
+	);
 	gtk_box_append (GTK_BOX (box_extra_opts_inner), apply_lora_to_te_check);
 
 	// Set Model-specific Args Widgets
