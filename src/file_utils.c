@@ -126,6 +126,7 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "hires_steps_value=%d.0\n", DEFAULT_HIRES_STEPS);
 			write_ini_double(cf, "hires_denoise_value", "%.1f", DEFAULT_HIRES_DENOISE_STR);
 			fprintf(cf, "flash_attn_value=%d\n", DISABLED_OPT);
+			fprintf(cf, "lora_apply_mode_value=%d\n", DISABLED_OPT);
 			fprintf(cf, "vae_tiling_index=%d\n", DEFAULT_MODELS);
 			fprintf(cf, "mmap_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "taesd_bool=%d\n", DISABLED_OPT);

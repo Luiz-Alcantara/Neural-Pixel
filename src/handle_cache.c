@@ -107,6 +107,7 @@ void load_cache_fallback(gpointer user_data)
 	data->llm_bool = DISABLED_OPT;
 	data->hires_upscaler_index = DISABLED_OPT;
 	data->flash_attn_value = DISABLED_OPT;
+	data->lora_apply_mode_value = DISABLED_OPT;
 	data->vae_tiling_index = DEFAULT_MODELS;
 	data->mmap_bool = DISABLED_OPT;
 	data->taesd_bool = DISABLED_OPT;
@@ -215,6 +216,7 @@ void load_cache(gpointer user_data)
 		data->hires_denoise_value = parse_cache_double(config_table, "hires_denoise_value", DEFAULT_HIRES_DENOISE_STR);
 
 		data->flash_attn_value = parse_cache_int(config_table, "flash_attn_value", DISABLED_OPT, 0, 2);
+		data->lora_apply_mode_value = parse_cache_int(config_table, "lora_apply_mode_value", DISABLED_OPT, 0, 2);
 		data->vae_tiling_index = parse_cache_int(config_table, "vae_tiling_index", DEFAULT_MODELS, 0, (int)LIST_VAE_TILE_SIZES_COUNT - 2);
 		data->mmap_bool = parse_cache_bool(config_table, "mmap_bool", DISABLED_OPT);
 		data->taesd_bool = parse_cache_bool(config_table, "taesd_bool", DISABLED_OPT);
@@ -425,6 +427,7 @@ void update_cache(GenerationSnapshotData *data)
 	append_ini_double(out, "hires_steps_value", "%.1f", (double)data->hires_steps_value);
 	append_ini_double(out, "hires_denoise_value", "%.2f", data->hires_denoise_value);
 	g_string_append_printf(out, "flash_attn_value=%d\n", data->flash_attn_value);
+	g_string_append_printf(out, "lora_apply_mode_value=%d\n", data->lora_apply_mode_value);
 	g_string_append_printf(out, "vae_tiling_index=%d\n", data->vae_tiling_index);
 	g_string_append_printf(out, "mmap_bool=%d\n", data->mmap_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "taesd_bool=%d\n", data->taesd_enabled ? ENABLED_OPT : DISABLED_OPT);

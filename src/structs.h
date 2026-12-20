@@ -46,6 +46,7 @@ typedef struct {
 	int hires_upscaler_index;
 	int vae_tiling_index;
 	int flash_attn_value;
+	int lora_apply_mode_value;
 	int mmap_bool;
 	int taesd_bool;
 	int update_cache_bool;
@@ -265,6 +266,7 @@ struct GenerationSnapshotData {
 	int detector_param_backend_index;
 	int detector_runtime_backend_index;
 	int flash_attn_value;
+	int lora_apply_mode_value;
 	int height_index;
 	int hires_steps_value;
 	int hires_upscaler_index;
@@ -480,6 +482,7 @@ typedef struct {
 	GtkWidget *llm_check;
 	GtkWidget *mmap_check;
 	GtkWidget *fa_auto_btn;
+	GtkWidget *lora_mode_auto_btn;
 	GtkWidget *taesd_check;
 	GtkWidget *update_cache_check;
 	GtkWidget *apply_lora_to_te_check;

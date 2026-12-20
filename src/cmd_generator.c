@@ -117,10 +117,17 @@ static const char *get_explicit_backend(int selected_index)
 	return LIST_BACKENDS[idx];
 }
 
-static const char *get_flash_attn_mode(int flash_attn_value, gboolean is_diffusion)
+static const char *get_attn_type(int flash_attn_value, gboolean is_diffusion)
 {
-	if (flash_attn_value == 2) return "on";
-	if (flash_attn_value == 1) return is_diffusion ? "on" : "off";
+	if (flash_attn_value == 2) return "flash";
+	if (flash_attn_value == 1) return is_diffusion ? "flash" : "off";
+	return NULL;
+}
+
+static const char *get_lora_apply_mode(int lora_apply_mode_value)
+{
+	if (lora_apply_mode_value == 2) return "forward";
+	if (lora_apply_mode_value == 1) return "merge";
 	return NULL;
 }
 
@@ -184,6 +191,29 @@ static void append_var_double(GString *out, const char *name, const char *fmt, d
 	char num[G_ASCII_DTOSTR_BUF_SIZE];
 	g_ascii_formatd(num, sizeof(num), fmt, value);
 	g_string_append_printf(out, "    %s = %s\n", name, num);
+}
+
+static void append_var_lora_lists(GString *out, const GPtrArray *loras)
+{
+	if (loras == NULL || loras->len == 0) return;
+
+	g_string_append(out, "    lora_paths = [");
+	for (guint i = 0; i < loras->len; i++) {
+		const DglLoraEntry *e = g_ptr_array_index(loras, i);
+		if (i > 0) g_string_append(out, ", ");
+		append_json_string(out, e->path);
+	}
+	g_string_append(out, "]\n");
+
+	g_string_append(out, "    lora_strengths = [");
+	for (guint i = 0; i < loras->len; i++) {
+		const DglLoraEntry *e = g_ptr_array_index(loras, i);
+		char w_str[G_ASCII_DTOSTR_BUF_SIZE];
+		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
+		if (i > 0) g_string_append(out, ", ");
+		g_string_append(out, w_str);
+	}
+	g_string_append(out, "]\n");
 }
 
 static char *resolve_adapter_file_path(const char *dir_path, const char *adapter_name)
@@ -380,7 +410,7 @@ static void append_tiling_arg(GString *out, gboolean has_tiling, int tw, int th)
 	if (has_tiling) g_string_append_printf(out, ", tiling = tiling(tile_size_w = %d, tile_size_h = %d)", tw, th);
 }
 
-static void append_loader_common_opts(GString *out, const char *family, gboolean use_family_from, const char *wtype, const char *model_args, int runtime_backend_index, int param_backend_index, const char *flash_attn_mode)
+static void append_loader_common_opts(GString *out, const char *family, gboolean use_family_from, const char *wtype, const char *model_args, int runtime_backend_index, int param_backend_index, const char *attn_type)
 {
 	if (family != NULL && family[0] != '\0') {
 		g_string_append_printf(out, ", family = \"%s\"", family);
@@ -402,8 +432,8 @@ static void append_loader_common_opts(GString *out, const char *family, gboolean
 	if (params_backend != NULL) {
 		g_string_append_printf(out, ", params_backend = \"%s\"", params_backend);
 	}
-	if (flash_attn_mode != NULL) {
-		g_string_append_printf(out, ", flash_attn_mode = \"%s\"", flash_attn_mode);
+	if (attn_type != NULL) {
+		g_string_append_printf(out, ", attn_type = \"%s\"", attn_type);
 	}
 }
 
@@ -959,12 +989,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	}
 	if (is_inpaint) append_var_string(script, "mask_path", MASK_IMG_PATH);
 
-	for (guint i = 0; i < loras->len; i++) {
-		DglLoraEntry *e = g_ptr_array_index(loras, i);
-		char var_name[32];
-		g_snprintf(var_name, sizeof(var_name), "lora_%u_path", i);
-		append_var_string(script, var_name, e->path);
-	}
+	append_var_lora_lists(script, loras);
 
 	if (!is_adetailer_existing) {
 		append_var_string(script, "prompt", dgl_pos_prompt);
@@ -1165,13 +1190,15 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	g_string_append(script, "fn main() {\n");
 
 	const char *diff_loader = spec.use_unet_loader ? "load_unet" : "load_dit";
-	const char *diff_fa = get_flash_attn_mode(data->flash_attn_value, TRUE);
-	const char *other_fa = get_flash_attn_mode(data->flash_attn_value, FALSE);
+	const char *diff_attn = get_attn_type(data->flash_attn_value, TRUE);
+	const char *other_attn = get_attn_type(data->flash_attn_value, FALSE);
+	gboolean has_loras = loras->len > 0;
+	gboolean apply_loras_to_text = has_loras && spec.apply_lora_to_text && data->apply_lora_to_te_enabled;
 
-	g_string_append_printf(script, "    model_0 = %s(model_path", diff_loader);
+	g_string_append_printf(script, "    %s = %s(model_path", has_loras ? "base_model" : "model", diff_loader);
 	append_loader_common_opts(
 		script, spec.dgl_family, FALSE, spec.wtype, spec.model_args,
-		data->model_runtime_backend_index, data->model_param_backend_index, diff_fa
+		data->model_runtime_backend_index, data->model_param_backend_index, diff_attn
 	);
 	g_string_append(script, ")\n");
 
@@ -1190,9 +1217,9 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		te_primary_var = (text_full_path != NULL) ? "text_path" : "model_path";
 	}
 
-	g_string_append_printf(script, "    text_0 = load_text_encoder(%s", te_primary_var);
+	g_string_append_printf(script, "    %s = load_text_encoder(%s", apply_loras_to_text ? "base_text" : "text", te_primary_var);
 	append_loader_common_opts(script, spec.dgl_family, spec.use_family_from, spec.wtype, spec.model_args,
-		data->te_runtime_backend_index, data->te_param_backend_index, other_fa);
+		data->te_runtime_backend_index, data->te_param_backend_index, other_attn);
 	if (clip_l_full_path != NULL) g_string_append(script, ", clip_l_path = clip_l_path");
 	if (clip_g_full_path != NULL) g_string_append(script, ", clip_g_path = clip_g_path");
 	if (spec.use_t5_path && text_full_path != NULL) g_string_append(script, ", t5_path = text_path");
@@ -1204,29 +1231,26 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	const char *vae_var = (vae_full_path != NULL) ? "vae_path" : "model_path";
 	g_string_append_printf(script, "    vae = %s(%s", vae_loader, vae_var);
 	append_loader_common_opts(script, spec.dgl_family, spec.use_family_from, spec.wtype, spec.model_args,
-		data->vae_runtime_backend_index, data->vae_param_backend_index, other_fa);
+		data->vae_runtime_backend_index, data->vae_param_backend_index, other_attn);
 	g_string_append(script, ")\n");
 
-	for (guint i = 0; i < loras->len; i++) {
-		DglLoraEntry *e = g_ptr_array_index(loras, i);
-		char w_str[G_ASCII_DTOSTR_BUF_SIZE];
-		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
-		g_string_append_printf(script, "    lora_%u = load_lora(lora_%u_path)\n", i, i);
-		g_string_append_printf(script, "    model_%u = apply_lora(model_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
-		if (spec.apply_lora_to_text && data->apply_lora_to_te_enabled) {
-			g_string_append_printf(script, "    text_%u = apply_lora(text_%u, lora_%u, weight = %s)\n", i + 1, i, i, w_str);
+	if (has_loras) {
+		const char *lora_mode = get_lora_apply_mode(data->lora_apply_mode_value);
+		g_string_append(script, "    loras = load_loras(lora_paths)\n");
+		g_string_append(script, "    model = apply_loras(base_model, loras, weights = lora_strengths");
+		if (lora_mode != NULL) g_string_append_printf(script, ", mode = \"%s\"", lora_mode);
+		g_string_append(script, ")\n");
+		if (apply_loras_to_text) {
+			g_string_append(script, "    text = apply_loras(base_text, loras, weights = lora_strengths");
+			if (lora_mode != NULL) g_string_append_printf(script, ", mode = \"%s\"", lora_mode);
+			g_string_append(script, ", require_match = false)\n");
 		}
 	}
-
-	char final_model_var[32];
-	char final_text_var[32];
-	g_snprintf(final_model_var, sizeof(final_model_var), "model_%u", loras->len);
-	g_snprintf(final_text_var, sizeof(final_text_var), "text_%u", spec.apply_lora_to_text && data->apply_lora_to_te_enabled ? loras->len : 0);
 
 	if (is_controlnet) {
 		g_string_append(script, "    control = controlnet::load(cnet_path");
 		append_loader_common_opts(script, spec.z_image_cnet ? "z_image" : NULL, FALSE, NULL, NULL,
-			data->cnet_runtime_backend_index, data->cnet_param_backend_index, other_fa);
+			data->cnet_runtime_backend_index, data->cnet_param_backend_index, other_attn);
 		g_string_append(script, ")\n");
 	}
 
@@ -1238,17 +1262,17 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		if (det_pbackend != NULL) g_string_append_printf(script, ", params_backend = \"%s\"", det_pbackend);
 		g_string_append(script, ")\n");
 
-		g_string_append_printf(script, "    ad_pos_cond = encode_prompt(%s, detail_prompt, width = ad_width, height = ad_height%s)\n",
-			final_text_var, has_clip_skip ? ", clip_skip = clip_skip" : "");
+		g_string_append_printf(script, "    ad_pos_cond = encode_prompt(text, detail_prompt, width = ad_width, height = ad_height%s)\n",
+			has_clip_skip ? ", clip_skip = clip_skip" : "");
 		if (use_cfg) {
-			g_string_append_printf(script, "    ad_neg_cond = encode_prompt(%s, detail_negative_prompt, width = ad_width, height = ad_height%s)\n",
-				final_text_var, has_clip_skip ? ", clip_skip = clip_skip" : "");
-			g_string_append_printf(script, "    ad_pos_pred = predictor(%s, ad_pos_cond)\n", final_model_var);
-			g_string_append_printf(script, "    ad_neg_pred = predictor(%s, ad_neg_cond%s)\n",
-				final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+			g_string_append_printf(script, "    ad_neg_cond = encode_prompt(text, detail_negative_prompt, width = ad_width, height = ad_height%s)\n",
+				has_clip_skip ? ", clip_skip = clip_skip" : "");
+			g_string_append(script, "    ad_pos_pred = predictor(model, ad_pos_cond)\n");
+			g_string_append_printf(script, "    ad_neg_pred = predictor(model, ad_neg_cond%s)\n",
+				spec.moss_skip_layer ? ", skip_layers = [22]" : "");
 			g_string_append(script, "    ad_predict = cfg(ad_pos_pred, ad_neg_pred, scale = cfg_scale)\n");
 		} else {
-			g_string_append_printf(script, "    ad_predict = predictor(%s, ad_pos_cond)\n", final_model_var);
+			g_string_append(script, "    ad_predict = predictor(model, ad_pos_cond)\n");
 		}
 	}
 
@@ -1267,6 +1291,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		g_string_append(script, "}\n");
 	} else {
 		gboolean use_ref_latents = FALSE;
+		gboolean force_ref_timestep_zero = FALSE;
 		const char *ref_index_mode = NULL;
 		const char *media_var = NULL;
 		gboolean use_moss_binding = FALSE;
@@ -1328,6 +1353,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 			append_tiling_arg(script, has_tiling, tile_w, tile_h);
 			g_string_append(script, "))\n");
 			use_ref_latents = TRUE;
+			force_ref_timestep_zero = (spec.ref_mode == REF_KREA2_EDIT);
 			if (spec.ref_mode != REF_KONTEXT) {
 				ref_index_mode = "increase";
 			}
@@ -1340,14 +1366,14 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
 		}
 
-		g_string_append_printf(script, "    pos_cond_raw = encode_prompt(%s, prompt, width = width, height = height", final_text_var);
+		g_string_append(script, "    pos_cond_raw = encode_prompt(text, prompt, width = width, height = height");
 		if (has_clip_skip) g_string_append(script, ", clip_skip = clip_skip");
 		if (media_var != NULL) g_string_append_printf(script, ", media = [%s]", media_var);
 		if (use_moss_binding) g_string_append(script, ", image_bindings = {subject = subject_image}");
 		g_string_append(script, ")\n");
 
 		if (use_cfg) {
-			g_string_append_printf(script, "    neg_cond_raw = encode_prompt(%s, negative_prompt, width = width, height = height", final_text_var);
+			g_string_append(script, "    neg_cond_raw = encode_prompt(text, negative_prompt, width = width, height = height");
 			if (has_clip_skip) g_string_append(script, ", clip_skip = clip_skip");
 			if (media_var != NULL) g_string_append_printf(script, ", media = [%s]", media_var);
 			g_string_append(script, ")\n");
@@ -1364,20 +1390,22 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 			}
 		}
 
-		g_string_append_printf(script, "    pos_pred = predictor(%s, %s", final_model_var, pos_cond_var);
+		g_string_append_printf(script, "    pos_pred = predictor(model, %s", pos_cond_var);
 		if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
 		if (use_ref_latents) {
 			g_string_append(script, ", ref_latents = [reference_latent_0]");
 			if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+			if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
 		}
 		g_string_append(script, ")\n");
 
 		if (use_cfg) {
-			g_string_append_printf(script, "    neg_pred = predictor(%s, %s", final_model_var, neg_cond_var);
+			g_string_append_printf(script, "    neg_pred = predictor(model, %s", neg_cond_var);
 			if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
 			if (use_ref_latents) {
 				g_string_append(script, ", ref_latents = [reference_latent_0]");
 				if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+				if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
 			}
 			if (spec.moss_skip_layer) g_string_append(script, ", skip_layers = [22]");
 			g_string_append(script, ")\n");
@@ -1397,11 +1425,11 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 					g_string_append(script, "    hires_cnet_hint = image::to_f32(hires_cnet_fitted, channels = 3)\n");
 				}
 				g_string_append(script, "    hires_pos_cond = controlnet::apply(pos_cond_raw, control, hires_cnet_hint, strength = cnet_strength)\n");
-				g_string_append_printf(script, "    hires_pos_pred = predictor(%s, hires_pos_cond)\n", final_model_var);
+				g_string_append(script, "    hires_pos_pred = predictor(model, hires_pos_cond)\n");
 				if (use_cfg) {
 					g_string_append(script, "    hires_neg_cond = controlnet::apply(neg_cond_raw, control, hires_cnet_hint, strength = cnet_strength)\n");
-					g_string_append_printf(script, "    hires_neg_pred = predictor(%s, hires_neg_cond%s)\n",
-						final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+					g_string_append_printf(script, "    hires_neg_pred = predictor(model, hires_neg_cond%s)\n",
+						spec.moss_skip_layer ? ", skip_layers = [22]" : "");
 					g_string_append(script, "    hires_predict = cfg(hires_pos_pred, hires_neg_pred, scale = cfg_scale)\n");
 				} else {
 					g_string_append(script, "    hires_predict = hires_pos_pred\n");
@@ -1421,10 +1449,10 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 					append_tiling_arg(script, has_tiling, tile_w, tile_h);
 					g_string_append(script, "))\n");
 					g_string_append(script, "    hires_concat_cond = tensor::concat([hires_region_latent, hires_cond_image], axis = 2)\n");
-					g_string_append_printf(script, "    hires_pos_pred = predictor(%s, pos_cond_raw, concat = hires_concat_cond)\n", final_model_var);
+					g_string_append(script, "    hires_pos_pred = predictor(model, pos_cond_raw, concat = hires_concat_cond)\n");
 					if (use_cfg) {
-						g_string_append_printf(script, "    hires_neg_pred = predictor(%s, neg_cond_raw, concat = hires_concat_cond%s)\n",
-							final_model_var, spec.moss_skip_layer ? ", skip_layers = [22]" : "");
+						g_string_append_printf(script, "    hires_neg_pred = predictor(model, neg_cond_raw, concat = hires_concat_cond%s)\n",
+							spec.moss_skip_layer ? ", skip_layers = [22]" : "");
 						g_string_append(script, "    hires_predict = cfg(hires_pos_pred, hires_neg_pred, scale = cfg_scale)\n");
 					} else {
 						g_string_append(script, "    hires_predict = hires_pos_pred\n");

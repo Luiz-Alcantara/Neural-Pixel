@@ -99,6 +99,8 @@ void toggle_img2img_mode(GtkWidget *wgt, gpointer user_data);
 
 void toggle_fa_options(GtkToggleButton *btn, gpointer user_data);
 
+void toggle_lora_apply_mode(GtkToggleButton *btn, gpointer user_data);
+
 void toggle_sound_btn_cb(GtkButton *btn, gpointer user_data);
 
 void toggle_verbose_check_cb(GtkCheckButton *btn, gpointer user_data);

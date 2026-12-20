@@ -906,6 +906,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->cnet_strength_value = gtk_spin_button_get_value(GTK_SPIN_BUTTON(data->cnet_strength_spin));
 	snapshot_data->vae_tiling_index = get_dd_selected_int(GTK_DROP_DOWN(data->vae_tiling_dd), DEFAULT_MODELS);
 	snapshot_data->flash_attn_value = app_data->flash_attn_value;
+	snapshot_data->lora_apply_mode_value = app_data->lora_apply_mode_value;
 
 	snapshot_data->model_runtime_backend_index = get_dd_selected_int(GTK_DROP_DOWN(data->model_runtime_backend_dd), DEFAULT_BACKEND);
 	snapshot_data->model_param_backend_index = get_dd_selected_int(GTK_DROP_DOWN(data->model_parameter_backend_dd), DEFAULT_BACKEND);

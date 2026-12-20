@@ -169,6 +169,12 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *fa_toggle_lab;
 	GtkWidget *box_fa_toggle;
 	GtkWidget *fa_auto_btn, *fa_diffusion_btn, *fa_full_btn;
+
+	GtkWidget *lora_mode_separator;
+	GtkWidget *lora_mode_toggle_lab;
+	GtkWidget *box_lora_mode_toggle;
+	GtkWidget *lora_mode_auto_btn, *lora_mode_merge_btn, *lora_mode_forward_btn;
+
 	GtkWidget *miscellaneous_lab, *mmap_check, *taesd_check, *update_cache_check, *verbose_check, *apply_lora_to_te_check;
 	
 	GtkWidget *vae_tiling_separator;
@@ -1475,6 +1481,58 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_box_append(GTK_BOX(box_fa_toggle), fa_auto_btn);
 	gtk_box_append(GTK_BOX(box_fa_toggle), fa_diffusion_btn);
 	gtk_box_append(GTK_BOX(box_fa_toggle), fa_full_btn);
+
+	lora_mode_separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_widget_add_css_class(lora_mode_separator, "horiz_separator");
+	gtk_widget_set_margin_top(lora_mode_separator, LARGE_SPACING);
+	gtk_box_append (GTK_BOX (box_extra_opts_inner), lora_mode_separator);
+
+	lora_mode_toggle_lab = gtk_label_new ("LoRA Apply Mode ⓘ");
+	gtk_widget_add_css_class(lora_mode_toggle_lab, "param_label");
+	gtk_widget_set_margin_bottom(lora_mode_toggle_lab, MEDIUM_SPACING);
+	gtk_widget_set_tooltip_text(GTK_WIDGET(lora_mode_toggle_lab), "Controls how LoRA weights are applied during generation.\nAuto: sd.cpp default.\nMerge: merges into model weights for faster inference.\nForward: applies at runtime.");
+	gtk_widget_set_halign(lora_mode_toggle_lab, LABEL_ALIGNMENT);
+	gtk_box_append (GTK_BOX (box_extra_opts_inner), lora_mode_toggle_lab);
+
+	box_lora_mode_toggle = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, SMALL_SPACING);
+	gtk_widget_set_margin_end (box_lora_mode_toggle, MEDIUM_SPACING);
+	gtk_widget_set_margin_start (box_lora_mode_toggle, MEDIUM_SPACING);
+	gtk_box_set_homogeneous (GTK_BOX (box_lora_mode_toggle), TRUE);
+	gtk_box_append (GTK_BOX (box_extra_opts_inner), box_lora_mode_toggle);
+
+	lora_mode_auto_btn = gtk_toggle_button_new_with_label("Auto");
+	gtk_widget_add_css_class(lora_mode_auto_btn, "toggle_btn");
+	gtk_widget_set_hexpand(lora_mode_auto_btn, TRUE);
+	gtk_widget_set_vexpand(lora_mode_auto_btn, FALSE);
+
+	lora_mode_merge_btn = gtk_toggle_button_new_with_label("Merge");
+	gtk_widget_add_css_class(lora_mode_merge_btn, "toggle_btn");
+	gtk_widget_set_hexpand(lora_mode_merge_btn, TRUE);
+	gtk_widget_set_vexpand(lora_mode_merge_btn, FALSE);
+
+	lora_mode_forward_btn = gtk_toggle_button_new_with_label("Forward");
+	gtk_widget_add_css_class(lora_mode_forward_btn, "toggle_btn");
+	gtk_widget_set_hexpand(lora_mode_forward_btn, TRUE);
+	gtk_widget_set_vexpand(lora_mode_forward_btn, FALSE);
+
+	gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(lora_mode_merge_btn), GTK_TOGGLE_BUTTON(lora_mode_auto_btn));
+	gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(lora_mode_forward_btn), GTK_TOGGLE_BUTTON(lora_mode_auto_btn));
+
+	if (app_data->lora_apply_mode_value == 2) {
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(lora_mode_forward_btn), TRUE);
+	} else if (app_data->lora_apply_mode_value == 1) {
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(lora_mode_merge_btn), TRUE);
+	} else {
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(lora_mode_auto_btn), TRUE);
+	}
+
+	g_signal_connect(lora_mode_auto_btn, "toggled", G_CALLBACK(toggle_lora_apply_mode), &app_data->lora_apply_mode_value);
+	g_signal_connect(lora_mode_merge_btn, "toggled", G_CALLBACK(toggle_lora_apply_mode), &app_data->lora_apply_mode_value);
+	g_signal_connect(lora_mode_forward_btn, "toggled", G_CALLBACK(toggle_lora_apply_mode), &app_data->lora_apply_mode_value);
+
+	gtk_box_append(GTK_BOX(box_lora_mode_toggle), lora_mode_auto_btn);
+	gtk_box_append(GTK_BOX(box_lora_mode_toggle), lora_mode_merge_btn);
+	gtk_box_append(GTK_BOX(box_lora_mode_toggle), lora_mode_forward_btn);
 	
 	// VAE Tiling Widgets
 	
@@ -2092,6 +2150,7 @@ app_activate (GApplication *app, gpointer user_data)
 	reset_d->llm_check = llm_check;
 	reset_d->mmap_check = mmap_check;
 	reset_d->fa_auto_btn = fa_auto_btn;
+	reset_d->lora_mode_auto_btn = lora_mode_auto_btn;
 	reset_d->taesd_check = taesd_check;
 	reset_d->update_cache_check = update_cache_check;
 	reset_d->chroma_dit_mask_check = chroma_dit_mask_check;

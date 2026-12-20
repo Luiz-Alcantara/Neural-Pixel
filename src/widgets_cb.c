@@ -758,6 +758,7 @@ void reset_default_btn_cb(GtkWidget *btn, gpointer user_data)
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->llm_check), FALSE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->mmap_check), FALSE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->fa_auto_btn), TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->lora_mode_auto_btn), TRUE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->taesd_check), FALSE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->update_cache_check), TRUE);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(data->apply_lora_to_te_check), FALSE);
@@ -1096,6 +1097,23 @@ void toggle_fa_options(GtkToggleButton *btn, gpointer user_data)
 	if (g_strcmp0(label, "Full") == 0) {
 		*i = 2;
 	} else if (g_strcmp0(label, "Diffusion") == 0) {
+		*i = 1;
+	} else {
+		*i = 0;
+	}
+}
+
+void toggle_lora_apply_mode(GtkToggleButton *btn, gpointer user_data)
+{
+	if (btn == NULL || user_data == NULL) return;
+	if (!gtk_toggle_button_get_active(btn)) return;
+
+	int *i = (int *)user_data;
+	const char *label = gtk_button_get_label(GTK_BUTTON(btn));
+
+	if (g_strcmp0(label, "Forward") == 0) {
+		*i = 2;
+	} else if (g_strcmp0(label, "Merge") == 0) {
 		*i = 1;
 	} else {
 		*i = 0;
