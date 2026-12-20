@@ -4,7 +4,7 @@ You will need **GTK 4** and the **libpng development libraries** installed to bu
 
 ### 1. Build stable-diffusion.cpp
 
-Build `sd.cpp` at the pinned commit [786ac39](https://github.com/leejet/stable-diffusion.cpp/tree/786ac39b36526c7d1b880b4f5bb316d278dc7b75) with `-DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF` plus the flag for your chosen backend. For example, using Vulkan:
+Build `sd.cpp` at the pinned commit [91cca69](https://github.com/leejet/stable-diffusion.cpp/tree/91cca69ab631a148770bc0dd978021b3c356e310) with `-DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF` plus the flag for your chosen backend. For example, using Vulkan:
 
 ```bash
 # Clone the repository and its submodules
@@ -14,7 +14,7 @@ git clone --recursive https://github.com/leejet/stable-diffusion.cpp
 cd stable-diffusion.cpp
 
 # Check out the pinned commit
-git checkout 786ac39
+git checkout 91cca69
 
 # Configure the build directory
 # (WEBP and WEBM are disabled because Neural Pixel doesn't support them)
@@ -62,7 +62,7 @@ pacman -S mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt
 
 ### 3. Build stable-diffusion.cpp (Using MSYS2 and UCRT64)
 
-Build `sd.cpp` at the pinned commit [786ac39](https://github.com/leejet/stable-diffusion.cpp/tree/786ac39b36526c7d1b880b4f5bb316d278dc7b75) with `-DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF` plus the flag for your chosen backend. For example, using Vulkan:
+Build `sd.cpp` at the pinned commit [91cca69](https://github.com/leejet/stable-diffusion.cpp/tree/91cca69ab631a148770bc0dd978021b3c356e310) with `-DCMAKE_BUILD_TYPE=Release -DSD_BUILD_SHARED_LIBS=ON -DSD_BUILD_EXAMPLES=OFF` plus the flag for your chosen backend. For example, using Vulkan:
 
 ```bash
 # Clone the repository and its submodules
@@ -72,7 +72,7 @@ git clone --recursive https://github.com/leejet/stable-diffusion.cpp
 cd stable-diffusion.cpp
 
 # Check out the pinned commit
-git checkout 786ac39
+git checkout 91cca69
 
 # Configure the build directory and build
 # (WEBP and WEBM are disabled because Neural Pixel doesn't support them)

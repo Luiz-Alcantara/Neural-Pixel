@@ -15,7 +15,7 @@ Neural Pixel is a fast, Vulkan-powered image generation tool that runs on almost
 
 > [!IMPORTANT]
 > **This app uses a pinned version of stable-diffusion.cpp.**
-> The validated commit is [`786ac39`](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1239-786ac39).
+> The validated commit is [`91cca69`](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1269-91cca69).
 > I update it manually, roughly every 1–2 months, after testing.
 > Newer `sd.cpp` commits are **not** supported until I validate them.
 

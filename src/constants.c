@@ -3,7 +3,7 @@
 #include "constants.h"
 
 const char* APP_NAME_VERSION = "Neural Pixel v0.11.2";
-const char* SDCPP_VALIDATED_COMMIT = "786ac39";
+const char* SDCPP_VALIDATED_COMMIT = "91cca69";
 const char* APP_AUTHOR = "Copyright © 2024-2026, Luiz Alcantara";
 const char* APP_DESC = "\nA free and simple GTK4 frontend for stable-diffusion.cpp";
 const char* APP_DESC2 = "This application includes 'stable-diffusion.cpp'\n created by @leejet";
