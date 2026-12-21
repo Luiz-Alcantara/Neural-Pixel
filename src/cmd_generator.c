@@ -20,7 +20,9 @@ typedef enum {
 	REF_KREA2_EDIT = 4,
 	REF_QWEN21_EDIT = 5,
 	REF_QWEN_EDIT = 6,
-	REF_MOSS_INLINE = 7
+	REF_MOSS_INLINE = 7,
+	REF_MOSS_EDIT_HQ = 8,
+	REF_MOSS_EDIT_CHINOLL = 9
 } DglRefMode;
 
 typedef struct {
@@ -50,6 +52,8 @@ typedef struct {
 	gboolean te_uses_vision;
 	gboolean te_uses_tokenizer;
 	gboolean apply_lora_to_text;
+	gboolean require_lora;
+	gboolean require_input_image;
 	double default_flow_shift;
 	DglRefMode ref_mode;
 } DglFamilySpec;
@@ -502,6 +506,24 @@ static gboolean build_family_spec(const GenerationSnapshotData *data, DglFamilyS
 			spec->te_uses_tokenizer = TRUE;
 			spec->apply_lora_to_text = TRUE;
 			break;
+		case MODEL_FAMILY_MOSS_IMAGE_EDIT_HQ:
+			spec->family_name = "MOSS-Image-Edit-HQ LoRA";
+			spec->dgl_family = "moss_image";
+			spec->moss_skip_layer = TRUE;
+			spec->te_uses_vision = TRUE;
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
+			spec->require_lora = TRUE;
+			spec->require_input_image = TRUE;
+			break;
+		case MODEL_FAMILY_MOSS_IMAGE_EDIT_CHINOLL:
+			spec->family_name = "MOSS-Image-Edit chinoll LoRA";
+			spec->dgl_family = "moss_image";
+			spec->te_uses_tokenizer = TRUE;
+			spec->apply_lora_to_text = TRUE;
+			spec->require_lora = TRUE;
+			spec->require_input_image = TRUE;
+			break;
 		case MODEL_FAMILY_QWEN_IMAGE_2_1:
 			spec->family_name = "Qwen Image 2.1";
 			spec->dgl_family = "qwen_image_2_1";
@@ -560,6 +582,16 @@ static gboolean build_family_spec(const GenerationSnapshotData *data, DglFamilyS
 			return FALSE;
 	}
 
+	if (spec->require_input_image && !has_img) {
+		g_warning("[W] %s requires an input image, but none is selected.", spec->family_name);
+		if (data->win != NULL) {
+			char *msg = g_strdup_printf("%s requires an input image.\nSelect an image in the Img2Img panel to proceed.", spec->family_name);
+			show_simple_message(data->win, "No input image selected", msg, 1);
+			g_free(msg);
+		}
+		return FALSE;
+	}
+
 	gboolean is_controlnet = want_cnet && spec->allow_controlnet;
 	gboolean is_adetailer_existing = want_adetailer && has_img && !is_controlnet;
 	gboolean is_adetailer_generated = want_adetailer && !is_adetailer_existing;
@@ -604,6 +636,12 @@ static gboolean build_family_spec(const GenerationSnapshotData *data, DglFamilyS
 				break;
 			case MODEL_FAMILY_MOSS_IMAGE:
 				spec->ref_mode = REF_MOSS_INLINE;
+				break;
+			case MODEL_FAMILY_MOSS_IMAGE_EDIT_HQ:
+				spec->ref_mode = REF_MOSS_EDIT_HQ;
+				break;
+			case MODEL_FAMILY_MOSS_IMAGE_EDIT_CHINOLL:
+				spec->ref_mode = REF_MOSS_EDIT_CHINOLL;
 				break;
 			case MODEL_FAMILY_QWEN_IMAGE_2_1:
 				spec->ref_mode = REF_QWEN21_EDIT;
@@ -849,9 +887,30 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		return NULL;
 	}
 
+	gboolean has_adetailer = is_adetailer_existing || is_adetailer_generated;
+
+	GPtrArray *loras = g_ptr_array_new_with_free_func(dgl_lora_entry_free);
+	collect_loras_from_text(loras, data->positive_adapters, data->win);
+	collect_loras_from_text(loras, data->positive_prompt, data->win);
+	if (has_adetailer) {
+		collect_loras_from_text(loras, data->detector_positive_prompt, data->win);
+	}
+
+	if (spec.require_lora && loras->len == 0) {
+		g_warning("[W] %s requires a LoRA, but none is selected.", spec.family_name);
+		if (data->win != NULL) {
+			char *msg = g_strdup_printf("%s requires a LoRA to be loaded.\nSelect a compatible LoRA to proceed.", spec.family_name);
+			show_simple_message(data->win, "No LoRA selected", msg, 1);
+			g_free(msg);
+		}
+		g_ptr_array_unref(loras);
+		return NULL;
+	}
+
 	int batch_count = data->batch_count_value > 0 ? data->batch_count_value : DEFAULT_BATCH_COUNT;
 	if (!prepare_output_paths(data, batch_count)) {
 		g_printerr("[E] Failed to prepare output path(s).\n");
+		g_ptr_array_unref(loras);
 		return NULL;
 	}
 
@@ -898,15 +957,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		if (hires_height < 64) hires_height = 64;
 	}
 
-	gboolean has_adetailer = is_adetailer_existing || is_adetailer_generated;
 	gboolean use_inpaint_concat = is_inpaint && is_inpaint_checkpoint(data->checkpoint_filename);
-
-	GPtrArray *loras = g_ptr_array_new_with_free_func(dgl_lora_entry_free);
-	collect_loras_from_text(loras, data->positive_adapters, data->win);
-	collect_loras_from_text(loras, data->positive_prompt, data->win);
-	if (has_adetailer) {
-		collect_loras_from_text(loras, data->detector_positive_prompt, data->win);
-	}
 
 	char *dgl_pos_prompt = build_dgl_prompt(data->positive_prompt, data->positive_adapters, spec.allow_embeddings);
 	char *dgl_neg_prompt = build_dgl_prompt(data->negative_prompt, data->negative_adapters, spec.allow_embeddings);
@@ -935,6 +986,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		dgl_pos_prompt = with_img;
 	}
 
+	gboolean is_moss_edit = (spec.ref_mode == REF_MOSS_EDIT_HQ || spec.ref_mode == REF_MOSS_EDIT_CHINOLL);
 	gboolean need_fit_ref = (spec.ref_mode == REF_KONTEXT || spec.ref_mode == REF_FLUX_EDIT ||
 		spec.ref_mode == REF_KREA2_EDIT || spec.ref_mode == REF_QWEN21_EDIT || spec.ref_mode == REF_QWEN_EDIT);
 	gboolean need_fit_canvas = (spec.ref_mode == REF_IMG2IMG || is_inpaint || is_controlnet);
@@ -1006,7 +1058,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 
 	gint64 base_seed = data->seed_value >= 0 ? data->seed_value : 0;
 	gboolean need_base_seed_var = !is_adetailer_existing &&
-		((is_controlnet && spec.z_image_cnet) || is_inpaint || spec.ref_mode == REF_IMG2IMG || need_fit_ref);
+		((is_controlnet && spec.z_image_cnet) || is_inpaint || spec.ref_mode == REF_IMG2IMG || need_fit_ref || is_moss_edit);
 	if (need_base_seed_var) {
 		g_string_append_printf(script, "    base_seed = %" G_GINT64_FORMAT "\n", base_seed);
 	}
@@ -1079,6 +1131,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	g_string_append(script, "}\n\n");
 
 	if (need_fit_ref) g_string_append(script, DGL_FN_FIT_REFERENCE_AREA);
+	if (is_moss_edit) g_string_append(script, DGL_FN_FIT_MOSS_REFERENCE);
 	if (need_fit_canvas) g_string_append(script, DGL_FN_FIT_CANVAS);
 	if (need_latent_mask) g_string_append(script, DGL_FN_LATENT_MASK);
 	if (need_slice_sigmas) g_string_append(script, DGL_FN_SLICE_SIGMAS);
@@ -1293,6 +1346,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		gboolean use_ref_latents = FALSE;
 		gboolean force_ref_timestep_zero = FALSE;
 		const char *ref_index_mode = NULL;
+		const char *ref_rope_anchor = NULL;
 		const char *media_var = NULL;
 		gboolean use_moss_binding = FALSE;
 
@@ -1337,29 +1391,36 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 			g_string_append(script, "    subject_image = image::load(input_path)\n");
 			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
 			use_moss_binding = TRUE;
-		} else if (need_fit_ref) {
+		} else if (need_fit_ref || is_moss_edit) {
 			int ref_channels = (spec.ref_mode == REF_QWEN21_EDIT) ? 4 : 3;
-			int ref_factor = (spec.ref_mode == REF_QWEN21_EDIT || spec.ref_mode == REF_QWEN_EDIT) ? 32 : 16;
 			g_string_append(script, "    reference_0 = image::load(input_path)\n");
 			g_string_append(script, "    encode_rng = make_rng(rng_type, seed = base_seed)\n");
 			g_string_append(script, "    base_latent = tensor::zeros(latent_shape(vae, width = width, height = height))\n");
 			g_string_append_printf(script, "    reference_0_original = image::to_f32(reference_0, channels = %d)\n", ref_channels);
-			if (spec.ref_mode == REF_QWEN21_EDIT) {
-				g_string_append_printf(script, "    reference_0_pixels = fit_reference_area(reference_0_original, width * height, %d, mode = \"bilinear\")\n", ref_factor);
+			if (is_moss_edit) {
+				g_string_append(script, "    reference_0_pixels = fit_moss_reference(reference_0_original)\n");
+			} else if (spec.ref_mode == REF_QWEN21_EDIT) {
+				g_string_append(script, "    reference_0_pixels = fit_reference_area(reference_0_original, width * height, 32, mode = \"bilinear\")\n");
 			} else {
+				int ref_factor = (spec.ref_mode == REF_QWEN_EDIT) ? 32 : 16;
 				g_string_append_printf(script, "    reference_0_pixels = fit_reference_area(reference_0_original, math::min(1048576, width * height), %d, mode = \"bilinear\")\n", ref_factor);
 			}
 			g_string_append(script, "    reference_latent_0 = vae_to_dit_latents(vae, vae_encode(vae, reference_0_pixels, rng = encode_rng");
 			append_tiling_arg(script, has_tiling, tile_w, tile_h);
 			g_string_append(script, "))\n");
 			use_ref_latents = TRUE;
-			force_ref_timestep_zero = (spec.ref_mode == REF_KREA2_EDIT);
+			force_ref_timestep_zero = (spec.ref_mode == REF_KREA2_EDIT || is_moss_edit);
 			if (spec.ref_mode != REF_KONTEXT) {
 				ref_index_mode = "increase";
 			}
+			if (spec.ref_mode == REF_MOSS_EDIT_HQ) {
+				ref_rope_anchor = "image_start";
+			} else if (spec.ref_mode == REF_MOSS_EDIT_CHINOLL) {
+				ref_rope_anchor = "text_start";
+			}
 			if (spec.ref_mode == REF_KREA2_EDIT || spec.ref_mode == REF_QWEN21_EDIT) {
 				media_var = "reference_0_pixels";
-			} else if (spec.ref_mode == REF_QWEN_EDIT) {
+			} else if (spec.ref_mode == REF_QWEN_EDIT || spec.ref_mode == REF_MOSS_EDIT_HQ) {
 				media_var = "reference_0_original";
 			}
 		} else {
@@ -1395,6 +1456,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		if (use_ref_latents) {
 			g_string_append(script, ", ref_latents = [reference_latent_0]");
 			if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+			if (ref_rope_anchor != NULL) g_string_append_printf(script, ", ref_rope_anchor = \"%s\"", ref_rope_anchor);
 			if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
 		}
 		g_string_append(script, ")\n");
@@ -1405,6 +1467,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 			if (use_ref_latents) {
 				g_string_append(script, ", ref_latents = [reference_latent_0]");
 				if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
+				if (ref_rope_anchor != NULL) g_string_append_printf(script, ", ref_rope_anchor = \"%s\"", ref_rope_anchor);
 				if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
 			}
 			if (spec.moss_skip_layer) g_string_append(script, ", skip_layers = [22]");

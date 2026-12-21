@@ -21,6 +21,16 @@
 	"    return tensor::interpolate(input, size = size, mode = mode)\n" \
 	"}\n\n"
 
+#define DGL_FN_FIT_MOSS_REFERENCE \
+	"fn fit_moss_reference(input) {\n" \
+	"    shape = tensor::shape(input)\n" \
+	"    long_edge = shape[0] + shape[1] - math::min(shape[0], shape[1])\n" \
+	"    scale = math::min(1024, long_edge) / long_edge\n" \
+	"    rounded = [math::round(shape[0] * scale / 16) * 16, math::round(shape[1] * scale / 16) * 16]\n" \
+	"    size = tensor::maximum(tensor::vector(rounded, dtype = \"i64\"), tensor::full([2], 16, dtype = \"i64\"))\n" \
+	"    return tensor::interpolate(input, size = size, mode = \"bilinear\")\n" \
+	"}\n\n"
+
 #define DGL_FN_FIT_CANVAS \
 	"fn fit_canvas(input, width, height, mode) {\n" \
 	"    shape = tensor::shape(input)\n" \
