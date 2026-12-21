@@ -34,6 +34,7 @@ typedef struct {
 	GPtrArray *preview_image_files;
 	GQueue *job_queue;
 	gboolean is_generating;
+	gboolean cache_items_reset;
 	int checkpoint_family_index;
 	int sampler_index;
 	int scheduler_index;

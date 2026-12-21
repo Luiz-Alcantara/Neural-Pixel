@@ -104,9 +104,9 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "text_enc=%s\n", OPTIONAL_ITEMS);
 			fprintf(cf, "llm_vision=%s\n", OPTIONAL_ITEMS);
 			fprintf(cf, "tokenizer=%s\n", OPTIONAL_ITEMS);
-			fprintf(cf, "checkpoint_family_index=%d\n", DEFAULT_CHECKPOINT_FAMILY);
-			fprintf(cf, "sampler_index=%d\n", DEFAULT_SAMPLER);
-			fprintf(cf, "scheduler_index=%d\n", DEFAULT_SCHEDULER);
+			fprintf(cf, "checkpoint_family=%s\n", LIST_MODEL_FAMILIES[DEFAULT_CHECKPOINT_FAMILY]);
+			fprintf(cf, "sampler=%s\n", LIST_SAMPLES[DEFAULT_SAMPLER]);
+			fprintf(cf, "scheduler=%s\n", LIST_SCHEDULES[DEFAULT_SCHEDULER]);
 			fprintf(cf, "img_width_index=%d\n", DEFAULT_SIZE);
 			fprintf(cf, "img_height_index=%d\n", DEFAULT_SIZE);
 			fprintf(cf, "n_steps=%d.0\n", DEFAULT_N_STEPS);
@@ -115,7 +115,7 @@ static gboolean create_default_files(const char *file_path, GError **error)
 			fprintf(cf, "detector_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "inpaint_bool=%d\n", DISABLED_OPT);
 			fprintf(cf, "llm_bool=%d\n", DISABLED_OPT);
-			fprintf(cf, "hires_upscaler_index=%d\n", DISABLED_OPT);
+			fprintf(cf, "hires_upscaler=%s\n", LIST_HIRES_UPSCALERS[DISABLED_OPT]);
 			write_ini_double(cf, "detector_confidence_value", "%.2f", DEFAULT_DETECTOR_CONFIDENCE);
 			write_ini_double(cf, "detector_denoise_value", "%.2f", DEFAULT_DETECTOR_DENOISE);
 			fprintf(cf, "detector_inpaint_padding_value=%d.0\n", DEFAULT_DETECTOR_INPAINT_PADDING);

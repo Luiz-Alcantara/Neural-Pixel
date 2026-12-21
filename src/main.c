@@ -2379,6 +2379,13 @@ app_activate (GApplication *app, gpointer user_data)
 	
 	gtk_window_present (GTK_WINDOW (win));
 
+	if (app_data->cache_items_reset) {
+		show_simple_message(win,
+			"Settings Changed",
+			"Some dropdown items changed and were reset to defaults.\nPlease check your selected values.",
+			0);
+	}
+
 	if (get_dd_item_count(GTK_DROP_DOWN(checkpoint_dd)) <= 1) {
 		show_no_models_message(win);
 	}

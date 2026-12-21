@@ -68,6 +68,31 @@ static void assign_cache_string(GHashTable *table, const char *key, GString *tar
 	}
 }
 
+static int parse_cache_list_index(GHashTable *table, const char *key, const char * const *list, size_t list_count, int default_val, gboolean *not_found)
+{
+	const char *str = g_hash_table_lookup(table, key);
+	if (str != NULL && *str != '\0') {
+		for (size_t i = 0; i + 1 < list_count && list[i] != NULL; i++) {
+			if (strcmp(list[i], str) == 0) {
+				return (int)i;
+			}
+		}
+	}
+	if (not_found != NULL) *not_found = TRUE;
+	return default_val;
+}
+
+static const char *get_list_item_or_default(const char * const *list, size_t list_count, int index, int default_index)
+{
+	if (list_count > 1 && index >= 0 && (size_t)index < list_count - 1 && list[index] != NULL) {
+		return list[index];
+	}
+	if (list_count > 1 && default_index >= 0 && (size_t)default_index < list_count - 1 && list[default_index] != NULL) {
+		return list[default_index];
+	}
+	return OPTIONAL_ITEMS;
+}
+
 static void append_ini_double(GString *out, const char *key, const char *fmt, double value)
 {
 	char buf[G_ASCII_DTOSTR_BUF_SIZE];
@@ -94,6 +119,7 @@ void load_cache_fallback(gpointer user_data)
 	g_string_assign(data->llm_vision_string, OPTIONAL_ITEMS);
 	g_string_assign(data->tokenizer_string, OPTIONAL_ITEMS);
 
+	data->cache_items_reset = FALSE;
 	data->checkpoint_family_index = DEFAULT_CHECKPOINT_FAMILY;
 	data->sampler_index = DEFAULT_SAMPLER;
 	data->scheduler_index = DEFAULT_SCHEDULER;
@@ -190,9 +216,10 @@ void load_cache(gpointer user_data)
 		assign_cache_string(config_table, "llm_vision", data->llm_vision_string, OPTIONAL_ITEMS);
 		assign_cache_string(config_table, "tokenizer", data->tokenizer_string, OPTIONAL_ITEMS);
 
-		data->checkpoint_family_index = parse_cache_int(config_table, "checkpoint_family_index", DEFAULT_CHECKPOINT_FAMILY, 0, (int)LIST_MODEL_FAMILIES_COUNT - 2);
-		data->sampler_index = parse_cache_int(config_table, "sampler_index", DEFAULT_SAMPLER, 0, (int)LIST_SAMPLES_COUNT - 2);
-		data->scheduler_index = parse_cache_int(config_table, "scheduler_index", DEFAULT_SCHEDULER, 0, (int)LIST_SCHEDULES_COUNT - 2);
+		data->cache_items_reset = FALSE;
+		data->checkpoint_family_index = parse_cache_list_index(config_table, "checkpoint_family", LIST_MODEL_FAMILIES, LIST_MODEL_FAMILIES_COUNT, DEFAULT_CHECKPOINT_FAMILY, &data->cache_items_reset);
+		data->sampler_index = parse_cache_list_index(config_table, "sampler", LIST_SAMPLES, LIST_SAMPLES_COUNT, DEFAULT_SAMPLER, &data->cache_items_reset);
+		data->scheduler_index = parse_cache_list_index(config_table, "scheduler", LIST_SCHEDULES, LIST_SCHEDULES_COUNT, DEFAULT_SCHEDULER, &data->cache_items_reset);
 		data->w_index = parse_cache_int(config_table, "img_width_index", DEFAULT_SIZE, 0, (int)LIST_RESOLUTIONS_STR_COUNT - 2);
 		data->h_index = parse_cache_int(config_table, "img_height_index", DEFAULT_SIZE, 0, (int)LIST_RESOLUTIONS_STR_COUNT - 2);
 
@@ -203,7 +230,7 @@ void load_cache(gpointer user_data)
 		data->detector_bool = DISABLED_OPT;
 		data->inpaint_bool = DISABLED_OPT;
 		data->llm_bool = parse_cache_bool(config_table, "llm_bool", DISABLED_OPT);
-		data->hires_upscaler_index = parse_cache_int(config_table, "hires_upscaler_index", DISABLED_OPT, 0, (int)LIST_HIRES_UPSCALERS_COUNT - 2);
+		data->hires_upscaler_index = parse_cache_list_index(config_table, "hires_upscaler", LIST_HIRES_UPSCALERS, LIST_HIRES_UPSCALERS_COUNT, DISABLED_OPT, &data->cache_items_reset);
 
 		data->detector_confidence_value = parse_cache_double(config_table, "detector_confidence_value", DEFAULT_DETECTOR_CONFIDENCE);
 		data->detector_denoise_value = parse_cache_double(config_table, "detector_denoise_value", DEFAULT_DETECTOR_DENOISE);
@@ -405,9 +432,9 @@ void update_cache(GenerationSnapshotData *data)
 	g_string_append_printf(out, "text_enc=%s\n", data->text_enc_filename ? data->text_enc_filename : OPTIONAL_ITEMS);
 	g_string_append_printf(out, "llm_vision=%s\n", data->llm_vision_filename ? data->llm_vision_filename : OPTIONAL_ITEMS);
 	g_string_append_printf(out, "tokenizer=%s\n", data->tokenizer_filename ? data->tokenizer_filename : OPTIONAL_ITEMS);
-	g_string_append_printf(out, "checkpoint_family_index=%d\n", data->checkpoint_family_index);
-	g_string_append_printf(out, "sampler_index=%d\n", data->sampler_index);
-	g_string_append_printf(out, "scheduler_index=%d\n", data->scheduler_index);
+	g_string_append_printf(out, "checkpoint_family=%s\n", get_list_item_or_default(LIST_MODEL_FAMILIES, LIST_MODEL_FAMILIES_COUNT, data->checkpoint_family_index, DEFAULT_CHECKPOINT_FAMILY));
+	g_string_append_printf(out, "sampler=%s\n", get_list_item_or_default(LIST_SAMPLES, LIST_SAMPLES_COUNT, data->sampler_index, DEFAULT_SAMPLER));
+	g_string_append_printf(out, "scheduler=%s\n", get_list_item_or_default(LIST_SCHEDULES, LIST_SCHEDULES_COUNT, data->scheduler_index, DEFAULT_SCHEDULER));
 	g_string_append_printf(out, "img_width_index=%d\n", data->width_index);
 	g_string_append_printf(out, "img_height_index=%d\n", data->height_index);
 	append_ini_double(out, "n_steps", "%.1f", (double)data->step_count_value);
@@ -416,7 +443,7 @@ void update_cache(GenerationSnapshotData *data)
 	g_string_append_printf(out, "detector_bool=%d\n", data->detector_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "inpaint_bool=%d\n", data->inpaint_enabled ? ENABLED_OPT : DISABLED_OPT);
 	g_string_append_printf(out, "llm_bool=%d\n", data->llm_mode_enabled ? ENABLED_OPT : DISABLED_OPT);
-	g_string_append_printf(out, "hires_upscaler_index=%d\n", data->hires_upscaler_index);
+	g_string_append_printf(out, "hires_upscaler=%s\n", get_list_item_or_default(LIST_HIRES_UPSCALERS, LIST_HIRES_UPSCALERS_COUNT, data->hires_upscaler_index, DISABLED_OPT));
 	append_ini_double(out, "detector_confidence_value", "%.2f", data->detector_confidence_value);
 	append_ini_double(out, "detector_denoise_value", "%.2f", data->detector_denoise_value);
 	append_ini_double(out, "detector_inpaint_padding_value", "%.1f", (double)data->detector_inpaint_padding_value);
