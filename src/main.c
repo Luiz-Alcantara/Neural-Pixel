@@ -226,7 +226,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	GtkWidget *box_right, *boxr_img, *boxr_img_overlay, *boxr_bottom_bar, *boxr_bottom_left_box, *boxr_bottom_right_box;
 	GtkWidget *preview_img;
-	GtkWidget *preview_info_btn, *preview_info_popover, *preview_info_box;
+	GtkWidget *preview_info_overlay_box, *preview_info_btn, *preview_info_revealer, *preview_info_box;
 	GtkWidget *preview_info_load_btn, *preview_info_scr, *preview_info_list_box;
 	GtkWidget *prev_10_img_button, *prev_img_button, *img_index_label, *next_img_button, *next_10_img_button;
 	GtkWidget *copy_info_to_clipboard_btn;
@@ -234,7 +234,9 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *copy_all_info_btn, *copy_pp_btn, *copy_np_btn;
 	GtkWidget *load_from_current_btn, *set_img2img_from_preview_btn, *add_favorite_btn, *hide_img_btn, *to_trash_btn;
 
+	GtkGesture *preview_img_click;
 	GtkEventController *preview_box_scroll;
+	GtkEventController *preview_info_scroll;
 	GtkEventController *main_win_key_press;
 	GtkEventController *preview_box_hover;
 	
@@ -1912,40 +1914,69 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_picture_set_content_fit(GTK_PICTURE(preview_img), GTK_CONTENT_FIT_CONTAIN);
 	gtk_overlay_set_child(GTK_OVERLAY(boxr_img_overlay), preview_img);
 
-	preview_info_btn = gtk_menu_button_new();
-	gtk_widget_add_css_class(preview_info_btn, "custom_menu_btn");
-	gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(preview_info_btn), "dialog-information-symbolic");
+	preview_info_overlay_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ZERO_SPACING);
+	gtk_widget_set_halign(preview_info_overlay_box, GTK_ALIGN_END);
+	gtk_widget_set_valign(preview_info_overlay_box, GTK_ALIGN_FILL);
+	gtk_overlay_add_overlay(GTK_OVERLAY(boxr_img_overlay), preview_info_overlay_box);
+	gtk_overlay_set_clip_overlay(GTK_OVERLAY(boxr_img_overlay), preview_info_overlay_box, TRUE);
+
+	preview_info_btn = gtk_button_new_from_icon_name("dialog-information-symbolic");
+	gtk_widget_add_css_class(preview_info_btn, "custom_btn");
+	gtk_widget_set_focusable(preview_info_btn, FALSE);
 	gtk_widget_set_tooltip_text(preview_info_btn, "Show image metadata.");
-	gtk_widget_set_halign(preview_info_btn, GTK_ALIGN_END);
 	gtk_widget_set_valign(preview_info_btn, GTK_ALIGN_END);
 	gtk_widget_set_margin_bottom(preview_info_btn, MEDIUM_SPACING);
 	gtk_widget_set_margin_end(preview_info_btn, MEDIUM_SPACING);
-	gtk_overlay_add_overlay(GTK_OVERLAY(boxr_img_overlay), preview_info_btn);
+	gtk_box_append(GTK_BOX(preview_info_overlay_box), preview_info_btn);
 
-	preview_info_popover = gtk_popover_new();
-	gtk_popover_set_autohide(GTK_POPOVER(preview_info_popover), FALSE);
-	gtk_popover_set_position(GTK_POPOVER(preview_info_popover), GTK_POS_TOP);
+	preview_info_revealer = gtk_revealer_new();
+	gtk_revealer_set_transition_type(GTK_REVEALER(preview_info_revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
+	gtk_revealer_set_transition_duration(GTK_REVEALER(preview_info_revealer), 250);
+	gtk_revealer_set_reveal_child(GTK_REVEALER(preview_info_revealer), FALSE);
+	gtk_widget_set_valign(preview_info_revealer, GTK_ALIGN_FILL);
+	gtk_box_append(GTK_BOX(preview_info_overlay_box), preview_info_revealer);
 
 	preview_info_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, MEDIUM_SPACING);
+	gtk_widget_add_css_class(preview_info_box, "left_box");
 	gtk_widget_add_css_class(preview_info_box, "inner_box");
 	gtk_widget_set_size_request(preview_info_box, 420, -1);
+	gtk_widget_set_vexpand(preview_info_box, TRUE);
+	gtk_widget_set_margin_top(preview_info_box, MEDIUM_SPACING);
+	gtk_widget_set_margin_bottom(preview_info_box, MEDIUM_SPACING);
+	gtk_widget_set_margin_end(preview_info_box, MEDIUM_SPACING);
+
+	preview_info_scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+	g_signal_connect(preview_info_scroll, "scroll", G_CALLBACK(on_preview_info_scroll), NULL);
+	gtk_widget_add_controller(preview_info_box, preview_info_scroll);
 
 	preview_info_load_btn = gtk_button_new_with_label("Load Metadata");
 	gtk_widget_add_css_class(preview_info_load_btn, "custom_btn");
 	gtk_widget_set_tooltip_text(preview_info_load_btn, "Load prompt and generation parameters from the displayed image.");
+	gtk_widget_set_margin_top(preview_info_load_btn, MEDIUM_SPACING);
+	gtk_widget_set_margin_start(preview_info_load_btn, MEDIUM_SPACING);
+	gtk_widget_set_margin_end(preview_info_load_btn, MEDIUM_SPACING);
 	gtk_box_append(GTK_BOX(preview_info_box), preview_info_load_btn);
 
 	preview_info_scr = gtk_scrolled_window_new();
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(preview_info_scr), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(preview_info_scr), 500);
-	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(preview_info_scr), TRUE);
+	gtk_widget_set_vexpand(preview_info_scr, TRUE);
+	gtk_widget_set_margin_bottom(preview_info_scr, MEDIUM_SPACING);
 
 	preview_info_list_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, LARGE_SPACING);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(preview_info_scr), preview_info_list_box);
 	gtk_box_append(GTK_BOX(preview_info_box), preview_info_scr);
 
-	gtk_popover_set_child(GTK_POPOVER(preview_info_popover), preview_info_box);
-	gtk_menu_button_set_popover(GTK_MENU_BUTTON(preview_info_btn), preview_info_popover);
+	gtk_revealer_set_child(GTK_REVEALER(preview_info_revealer), preview_info_box);
+	g_object_set_data(G_OBJECT(preview_info_revealer), "toggle-btn", preview_info_btn);
+	g_signal_connect(preview_info_btn, "clicked", G_CALLBACK(toggle_preview_info_panel), preview_info_revealer);
+
+	preview_box_hover_d->preview_info_revealer = preview_info_revealer;
+	g_object_add_weak_pointer(G_OBJECT(preview_info_revealer), (gpointer *)&preview_box_hover_d->preview_info_revealer);
+
+	preview_img_click = gtk_gesture_click_new();
+	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(preview_img_click), GDK_BUTTON_PRIMARY);
+	g_signal_connect(preview_img_click, "pressed", G_CALLBACK(on_preview_img_clicked), preview_info_revealer);
+	gtk_widget_add_controller(boxr_img_overlay, GTK_EVENT_CONTROLLER(preview_img_click));
 	
 	//Set Box Right Button bar bottom
 	boxr_bottom_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, ZERO_SPACING);

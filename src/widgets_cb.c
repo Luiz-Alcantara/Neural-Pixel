@@ -484,7 +484,15 @@ void on_boxr_img_destroy(GtkWidget *wgt, gpointer user_data)
 void on_boxr_img_hover_destroy(GtkWidget *wgt, gpointer user_data)
 {
 	(void)wgt;
-	g_free(user_data);
+	PreviewBoxHoverData *data = user_data;
+	if (data == NULL) return;
+
+	if (data->preview_info_revealer != NULL) {
+		g_object_remove_weak_pointer(G_OBJECT(data->preview_info_revealer), (gpointer *)&data->preview_info_revealer);
+		data->preview_info_revealer = NULL;
+	}
+
+	g_free(data);
 }
 
 void on_cancel_all_btn_destroy(GtkWidget *wgt, gpointer user_data)
@@ -568,13 +576,64 @@ gboolean on_preview_box_scroll(GtkEventControllerScroll *controller, gdouble dx,
 	return TRUE;
 }
 
+static void set_preview_info_panel_revealed(GtkWidget *revealer, gboolean reveal)
+{
+	if (revealer == NULL) return;
+	gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), reveal);
+
+	GtkWidget *btn = g_object_get_data(G_OBJECT(revealer), "toggle-btn");
+	if (btn != NULL) {
+		gtk_widget_set_tooltip_text(btn, reveal ? "Hide image metadata." : "Show image metadata.");
+	}
+}
+
+void on_preview_img_clicked(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data)
+{
+	(void)n_press;
+	if (gesture == NULL || user_data == NULL) return;
+
+	GtkWidget *revealer = GTK_WIDGET(user_data);
+	if (!gtk_revealer_get_reveal_child(GTK_REVEALER(revealer))) return;
+
+	GtkWidget *overlay = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+	if (overlay == NULL) return;
+
+	GtkWidget *btn = g_object_get_data(G_OBJECT(revealer), "toggle-btn");
+	GtkWidget *picked = gtk_widget_pick(overlay, x, y, GTK_PICK_DEFAULT);
+
+	if (picked != NULL &&
+	(picked == revealer || gtk_widget_is_ancestor(picked, revealer) ||
+	(btn != NULL && (picked == btn || gtk_widget_is_ancestor(picked, btn))))) {
+		return;
+	}
+
+	set_preview_info_panel_revealed(revealer, FALSE);
+}
+
+gboolean on_preview_info_scroll(GtkEventControllerScroll *controller, gdouble dx, gdouble dy, gpointer user_data)
+{
+	(void)controller;
+	(void)dx;
+	(void)dy;
+	(void)user_data;
+	return TRUE;
+}
+
 gboolean on_main_win_key_pressed(GtkEventControllerKey *controller, guint keyv, guint keycode, GdkModifierType state, gpointer user_data)
 {
 	(void)controller;
 	(void)keycode;
 	(void)state;
 	PreviewBoxHoverData *data = user_data;
-	if (data == NULL || !data->is_hovering_preview) return FALSE;
+	if (data == NULL) return FALSE;
+
+	if (keyv == GDK_KEY_Escape && data->preview_info_revealer != NULL &&
+	gtk_revealer_get_reveal_child(GTK_REVEALER(data->preview_info_revealer))) {
+		set_preview_info_panel_revealed(data->preview_info_revealer, FALSE);
+		return TRUE;
+	}
+
+	if (!data->is_hovering_preview) return FALSE;
 
 	switch (keyv) {
 		case GDK_KEY_Left:
@@ -1139,6 +1198,14 @@ void toggle_verbose_check_cb(GtkCheckButton *btn, gpointer user_data)
 
 	if (app_data) g_atomic_int_set(&app_data->verbose_bool, enabled ? ENABLED_OPT : DISABLED_OPT);
 	update_prefs_cache_bool("verbose_bool", enabled);
+}
+
+void toggle_preview_info_panel(GtkButton *btn, gpointer user_data)
+{
+	if (btn == NULL || user_data == NULL) return;
+	GtkWidget *revealer = GTK_WIDGET(user_data);
+	gboolean reveal = !gtk_revealer_get_reveal_child(GTK_REVEALER(revealer));
+	set_preview_info_panel_revealed(revealer, reveal);
 }
 
 void toggle_wgt_visibility(GtkButton *btn, gpointer user_data)

@@ -411,6 +411,7 @@ typedef struct {
 typedef struct {
 	int is_hovering_preview;
 	PreviewImageData *preview_d;
+	GtkWidget *preview_info_revealer;
 } PreviewBoxHoverData;
 
 typedef struct {
