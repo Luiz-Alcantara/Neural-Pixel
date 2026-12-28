@@ -44,7 +44,7 @@ if(WIN32)
         )
     endif()
 
-    target_link_libraries(neural_pixel PRIVATE PkgConfig::GTK4 PNG::PNG "${SDCPP_LINK_LIB}")
+    target_link_libraries(neural_pixel PRIVATE PkgConfig::GTK4 PNG::PNG "${SDCPP_LINK_LIB}" ole32 shell32 gdi32 uuid)
 
     # Windows has no RPATH: copy the DLL next to neural_pixel.exe
     add_custom_command(TARGET neural_pixel POST_BUILD

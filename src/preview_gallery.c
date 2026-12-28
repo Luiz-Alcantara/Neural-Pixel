@@ -59,7 +59,7 @@ static void sync_preview_gallery_store(PreviewGalleryData *gallery_d)
 	if (!changed) {
 		for (guint i = 0; i < files->len; i++) {
 			const char *existing = gtk_string_list_get_string(gallery_d->store, i);
-			const char *target = g_ptr_array_index(files, i);
+			const char *target = g_ptr_array_index(files, files->len - 1 - i);
 			if (g_strcmp0(existing, target) != 0) {
 				changed = TRUE;
 				break;
@@ -70,7 +70,7 @@ static void sync_preview_gallery_store(PreviewGalleryData *gallery_d)
 	if (changed) {
 		const char **items = g_new0(const char *, (gsize)files->len + 1);
 		for (guint i = 0; i < files->len; i++) {
-			items[i] = g_ptr_array_index(files, i);
+			items[i] = g_ptr_array_index(files, files->len - 1 - i);
 		}
 		gtk_string_list_splice(gallery_d->store, 0, old_len, items);
 		g_free(items);
