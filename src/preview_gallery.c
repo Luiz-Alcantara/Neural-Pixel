@@ -29,11 +29,6 @@ void set_preview_info_panel_revealed(GtkWidget *revealer, gboolean reveal)
 	}
 
 	gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), reveal);
-
-	GtkWidget *btn = g_object_get_data(G_OBJECT(revealer), "toggle-btn");
-	if (btn != NULL) {
-		gtk_widget_set_tooltip_text(btn, reveal ? "Hide image metadata." : "Show image metadata.");
-	}
 }
 
 static GdkTexture *load_gallery_placeholder_texture(const char *path)
@@ -102,11 +97,6 @@ void set_preview_gallery_panel_revealed(GtkWidget *revealer, gboolean reveal)
 	}
 
 	gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), reveal);
-
-	GtkWidget *btn = g_object_get_data(G_OBJECT(revealer), "toggle-btn");
-	if (btn != NULL) {
-		gtk_widget_set_tooltip_text(btn, reveal ? "Hide image gallery." : "Show image gallery.");
-	}
 }
 
 static void on_gallery_thumb_clicked(GtkButton *btn, gpointer user_data)
@@ -208,7 +198,7 @@ static void on_preview_gallery_destroy(gpointer user_data)
 	g_free(gallery_d);
 }
 
-GtkWidget *create_preview_gallery_panel(PreviewImageData *preview_d, GtkWidget *gallery_btn, GtkWidget *preview_info_revealer)
+GtkWidget *create_preview_gallery_panel(PreviewImageData *preview_d, GtkWidget *preview_info_revealer)
 {
 	GtkWidget *revealer = gtk_revealer_new();
 	gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT);
@@ -276,7 +266,6 @@ GtkWidget *create_preview_gallery_panel(PreviewImageData *preview_d, GtkWidget *
 	gtk_revealer_set_child(GTK_REVEALER(revealer), panel_box);
 
 	g_object_set_data_full(G_OBJECT(revealer), "gallery-data", gallery_d, on_preview_gallery_destroy);
-	g_object_set_data(G_OBJECT(revealer), "toggle-btn", gallery_btn);
 	g_object_set_data(G_OBJECT(revealer), "sibling-revealer", preview_info_revealer);
 
 	if (preview_info_revealer != NULL) {

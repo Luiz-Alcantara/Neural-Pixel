@@ -3,7 +3,7 @@
 
 #include <gtk/gtk.h>
 
-GtkWidget *create_preview_gallery_panel(PreviewImageData *preview_d, GtkWidget *gallery_btn, GtkWidget *preview_info_revealer);
+GtkWidget *create_preview_gallery_panel(PreviewImageData *preview_d, GtkWidget *preview_info_revealer);
 
 gboolean on_preview_info_scroll(GtkEventControllerScroll *controller, gdouble dx, gdouble dy, gpointer user_data);
 

@@ -602,23 +602,18 @@ void on_preview_img_clicked(GtkGestureClick *gesture, int n_press, double x, dou
 
 	if (data->preview_info_revealer != NULL &&
 	gtk_revealer_get_reveal_child(GTK_REVEALER(data->preview_info_revealer))) {
-		GtkWidget *btn = g_object_get_data(G_OBJECT(data->preview_info_revealer), "toggle-btn");
 		if (picked == NULL ||
 		(picked != data->preview_info_revealer &&
-		!gtk_widget_is_ancestor(picked, data->preview_info_revealer) &&
-		(btn == NULL || (picked != btn && !gtk_widget_is_ancestor(picked, btn))))) {
+		!gtk_widget_is_ancestor(picked, data->preview_info_revealer))) {
 			set_preview_info_panel_revealed(data->preview_info_revealer, FALSE);
 		}
 	}
 
 	if (data->preview_gallery_revealer != NULL &&
 	gtk_revealer_get_reveal_child(GTK_REVEALER(data->preview_gallery_revealer))) {
-		GtkWidget *info_btn = data->preview_info_revealer ?
-			g_object_get_data(G_OBJECT(data->preview_info_revealer), "toggle-btn") : NULL;
 		if (picked == NULL ||
 		(picked != data->preview_gallery_revealer &&
-		!gtk_widget_is_ancestor(picked, data->preview_gallery_revealer) &&
-		(info_btn == NULL || (picked != info_btn && !gtk_widget_is_ancestor(picked, info_btn))))) {
+		!gtk_widget_is_ancestor(picked, data->preview_gallery_revealer))) {
 			set_preview_gallery_panel_revealed(data->preview_gallery_revealer, FALSE);
 		}
 	}
