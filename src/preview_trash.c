@@ -4,6 +4,7 @@
 #include "constants.h"
 #include "file_utils.h"
 #include "png_utils.h"
+#include "preview_gallery.h"
 #include "str_utils.h"
 #include "structs.h"
 #include "toast_notification.h"
@@ -199,6 +200,62 @@ void navigate_preview(PreviewImageData *data, int offset)
 	preview_load_current_image(data, TRUE);
 }
 
+void preview_select_image_by_path(PreviewImageData *data, const char *path)
+{
+	if (!data || !data->image_files || !data->current_image_index || !path) return;
+
+	guint found_idx = 0;
+	if (!g_ptr_array_find_with_equal_func(data->image_files, path, string_equal, &found_idx)) {
+		return;
+	}
+
+	*data->current_image_index = (gint)found_idx;
+	preview_load_current_image(data, TRUE);
+}
+
+void preview_rescan_outputs(PreviewImageData *data)
+{
+	if (!data || !data->image_files || !data->current_image_index) return;
+
+	gchar *current_path = NULL;
+	if (data->image_files->len > 0 &&
+	*data->current_image_index >= 0 &&
+	(guint)*data->current_image_index < data->image_files->len) {
+		current_path = g_strdup(g_ptr_array_index(data->image_files, (guint)*data->current_image_index));
+	}
+
+	guint old_len = data->image_files->len;
+	gint old_idx = *data->current_image_index;
+
+	get_png_files(data->image_files);
+
+	if (data->image_files->len == 0) {
+		*data->current_image_index = 0;
+		if (old_len != 0) {
+			preview_load_current_image(data, TRUE);
+		} else {
+			update_preview_label(data);
+		}
+		g_free(current_path);
+		return;
+	}
+
+	guint found_idx = 0;
+	if (current_path && g_ptr_array_find_with_equal_func(data->image_files, current_path, string_equal, &found_idx)) {
+		*data->current_image_index = (gint)found_idx;
+		if (data->image_files->len != old_len || *data->current_image_index != old_idx) {
+			update_preview_label(data);
+		}
+	} else {
+		if (*data->current_image_index < 0 || (guint)*data->current_image_index >= data->image_files->len) {
+			*data->current_image_index = (gint)(data->image_files->len - 1);
+		}
+		preview_load_current_image(data, TRUE);
+	}
+
+	g_free(current_path);
+}
+
 static void on_send_to_trash_finish(GObject* source_object, GAsyncResult* res, gpointer user_data)
 {
 	SendTrashData *trash_d = user_data;
@@ -246,6 +303,7 @@ static void on_send_to_trash_finish(GObject* source_object, GAsyncResult* res, g
 						*data->current_image_index = 0;
 						preview_load_current_image(data, TRUE);
 					}
+					refresh_preview_gallery(data);
 				}
 			}
 		}
@@ -271,6 +329,7 @@ static void on_send_to_trash_finish(GObject* source_object, GAsyncResult* res, g
 					if ((gint)stale_idx < *data->current_image_index) (*data->current_image_index)--;
 					update_preview_label(data);
 				}
+				refresh_preview_gallery(data);
 			}
 		}
 	}
@@ -309,6 +368,7 @@ void send_to_trash(gpointer user_data)
 	}
 
 	preview_load_current_image(data, TRUE);
+	refresh_preview_gallery(data);
 
 	if (!exists) {
 		g_printerr("Error: File not found: '%s'.\n", file_to_trash_path);

@@ -23,6 +23,8 @@ gboolean close_app_callback(GtkWindow *win, gpointer user_data);
 
 void donate_btn_callback(GtkButton *btn, gpointer user_data);
 
+void free_preview_data(gpointer data);
+
 void get_backend_info(GtkButton *btn, gpointer user_data);
 
 guint get_dd_item_count(GtkDropDown *dropdown);
@@ -60,8 +62,6 @@ void on_lora_triggers_btn_destroy(GtkWidget *wgt, gpointer user_data);
 gboolean on_preview_box_scroll(GtkEventControllerScroll *controller, gdouble dx, gdouble dy, gpointer user_data);
 
 void on_preview_img_clicked(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data);
-
-gboolean on_preview_info_scroll(GtkEventControllerScroll *controller, gdouble dx, gdouble dy, gpointer user_data);
 
 gboolean on_main_win_key_pressed(GtkEventControllerKey *controller, guint keyv, guint keycode, GdkModifierType state, gpointer user_data);
 
@@ -108,6 +108,8 @@ void toggle_lora_apply_mode(GtkToggleButton *btn, gpointer user_data);
 void toggle_sound_btn_cb(GtkButton *btn, gpointer user_data);
 
 void toggle_verbose_check_cb(GtkCheckButton *btn, gpointer user_data);
+
+void toggle_preview_gallery_panel(GtkButton *btn, gpointer user_data);
 
 void toggle_preview_info_panel(GtkButton *btn, gpointer user_data);
 

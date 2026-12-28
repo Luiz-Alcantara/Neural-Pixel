@@ -7,6 +7,7 @@
 #include "file_utils.h"
 #include "generate_cb.h"
 #include "png_utils.h"
+#include "preview_gallery.h"
 #include "str_utils.h"
 #include "toast_notification.h"
 #include "widgets_cb.h"
@@ -607,7 +608,10 @@ static void finish_generation_job(GenerationSnapshotData *data)
 
 		gtk_label_set_label(GTK_LABEL(data->preview_label), data->preview_label_string->str);
 		PreviewImageData *preview_d = g_object_get_data(G_OBJECT(data->preview_image_widget), "preview-data");
-		if (preview_d) update_preview_metadata(preview_d);
+		if (preview_d) {
+			update_preview_metadata(preview_d);
+			refresh_preview_gallery(preview_d);
+		}
 	} else {
 		show_toast_notification(GTK_OVERLAY(data->main_overlay), "Generation Interrupted/Failed!", TRUE, FALSE);
 		g_printerr("[E] Image generation ended without producing an image.\n");

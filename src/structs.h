@@ -403,15 +403,26 @@ typedef struct {
 	GtkWidget *image_widget;
 	GtkWidget *img_index_label;
 	GtkWidget *metadata_list_box;
+	GtkWidget *gallery_revealer;
 	GdkTexture *empty_texture;
 	GdkTexture *loading_texture;
 	GCancellable *load_cancellable;
 } PreviewImageData;
 
 typedef struct {
+	PreviewImageData *preview_d;
+	GtkWidget *revealer;
+	GtkWidget *stack;
+	GtkStringList *store;
+	GdkTexture *empty_texture;
+	GdkTexture *loading_texture;
+} PreviewGalleryData;
+
+typedef struct {
 	int is_hovering_preview;
 	PreviewImageData *preview_d;
 	GtkWidget *preview_info_revealer;
+	GtkWidget *preview_gallery_revealer;
 } PreviewBoxHoverData;
 
 typedef struct {

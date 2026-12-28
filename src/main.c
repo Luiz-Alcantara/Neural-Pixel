@@ -14,6 +14,7 @@
 #include "mask_utils.h"
 #include "model_adapters.h"
 #include "png_utils.h"
+#include "preview_gallery.h"
 #include "spell_check.h"
 #include "str_utils.h"
 #include "structs.h"
@@ -228,7 +229,8 @@ app_activate (GApplication *app, gpointer user_data)
 	GtkWidget *preview_img;
 	GtkWidget *preview_info_overlay_box, *preview_info_btn, *preview_info_revealer, *preview_info_box;
 	GtkWidget *preview_info_load_btn, *preview_info_scr, *preview_info_list_box;
-	GtkWidget *prev_10_img_button, *prev_img_button, *img_index_label, *next_img_button, *next_10_img_button;
+	GtkWidget *preview_gallery_revealer;
+	GtkWidget *prev_img_button, *img_index_label, *next_img_button, *gallery_img_button;
 	GtkWidget *copy_info_to_clipboard_btn;
 	GtkWidget *copy_opts_popover, *copy_opts_box;
 	GtkWidget *copy_all_info_btn, *copy_pp_btn, *copy_np_btn;
@@ -1914,6 +1916,7 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_picture_set_content_fit(GTK_PICTURE(preview_img), GTK_CONTENT_FIT_CONTAIN);
 	gtk_overlay_set_child(GTK_OVERLAY(boxr_img_overlay), preview_img);
 
+	// Preview Info Widgets
 	preview_info_overlay_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, ZERO_SPACING);
 	gtk_widget_set_halign(preview_info_overlay_box, GTK_ALIGN_END);
 	gtk_widget_set_valign(preview_info_overlay_box, GTK_ALIGN_FILL);
@@ -1975,7 +1978,7 @@ app_activate (GApplication *app, gpointer user_data)
 
 	preview_img_click = gtk_gesture_click_new();
 	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(preview_img_click), GDK_BUTTON_PRIMARY);
-	g_signal_connect(preview_img_click, "pressed", G_CALLBACK(on_preview_img_clicked), preview_info_revealer);
+	g_signal_connect(preview_img_click, "pressed", G_CALLBACK(on_preview_img_clicked), preview_box_hover_d);
 	gtk_widget_add_controller(boxr_img_overlay, GTK_EVENT_CONTROLLER(preview_img_click));
 	
 	//Set Box Right Button bar bottom
@@ -1989,14 +1992,14 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_add_css_class(boxr_bottom_left_box, "left_box");
 	gtk_box_set_homogeneous (GTK_BOX (boxr_bottom_left_box), TRUE);
 	gtk_box_append (GTK_BOX (boxr_bottom_bar), boxr_bottom_left_box);
-	
-	//Previous Img by 10 Button
-	prev_10_img_button = gtk_button_new_from_icon_name ("go-last-symbolic-rtl");
-	gtk_widget_add_css_class(prev_10_img_button, "custom_btn");
-	gtk_widget_set_focusable(prev_10_img_button, FALSE);
-	gtk_widget_set_tooltip_text(GTK_WIDGET(prev_10_img_button), "Jump back 10 images");
-	gtk_widget_set_size_request(GTK_WIDGET(prev_10_img_button), 60, -1);
-	gtk_box_append (GTK_BOX (boxr_bottom_left_box), prev_10_img_button);
+
+	// Show Gallery Buttoin
+	gallery_img_button = gtk_button_new_from_icon_name("view-grid-symbolic");
+	gtk_widget_add_css_class(gallery_img_button, "custom_btn");
+	gtk_widget_set_focusable(gallery_img_button, FALSE);
+	gtk_widget_set_tooltip_text(GTK_WIDGET(gallery_img_button), "Show image gallery.");
+	gtk_widget_set_size_request(GTK_WIDGET(gallery_img_button), 60, -1);
+	gtk_box_append(GTK_BOX(boxr_bottom_left_box), gallery_img_button);
 	
 	//Previous Img Button
 	prev_img_button = gtk_button_new_from_icon_name ("go-previous-symbolic");
@@ -2013,14 +2016,6 @@ app_activate (GApplication *app, gpointer user_data)
 	gtk_widget_set_tooltip_text(GTK_WIDGET(next_img_button), "Next Image.");
 	gtk_widget_set_size_request(GTK_WIDGET(next_img_button), 60, -1);
 	gtk_box_append(GTK_BOX(boxr_bottom_left_box), next_img_button);
-	
-	//Next Img by 10 Button
-	next_10_img_button = gtk_button_new_from_icon_name ("go-last-symbolic");
-	gtk_widget_add_css_class(next_10_img_button, "custom_btn");
-	gtk_widget_set_focusable(next_10_img_button, FALSE);
-	gtk_widget_set_tooltip_text(GTK_WIDGET(next_10_img_button), "Jump forward 10 images.");
-	gtk_widget_set_size_request(GTK_WIDGET(next_10_img_button), 60, -1);
-	gtk_box_append(GTK_BOX(boxr_bottom_left_box), next_10_img_button);
 	
 	//Img index label
 	img_index_label = gtk_label_new (app_data->preview_label_string->str);
@@ -2232,10 +2227,19 @@ app_activate (GApplication *app, gpointer user_data)
 	g_object_add_weak_pointer(G_OBJECT(preview_info_list_box), (gpointer *)&preview_d->metadata_list_box);
 	update_preview_metadata(preview_d);
 
-	g_signal_connect (prev_10_img_button, "clicked", G_CALLBACK (navigate_10_img_prev), preview_d);
+	preview_gallery_revealer = create_preview_gallery_panel(preview_d, gallery_img_button, preview_info_revealer);
+	gtk_overlay_add_overlay(GTK_OVERLAY(boxr_img_overlay), preview_gallery_revealer);
+	gtk_overlay_set_clip_overlay(GTK_OVERLAY(boxr_img_overlay), preview_gallery_revealer, TRUE);
+
+	preview_d->gallery_revealer = preview_gallery_revealer;
+	g_object_add_weak_pointer(G_OBJECT(preview_gallery_revealer), (gpointer *)&preview_d->gallery_revealer);
+
+	preview_box_hover_d->preview_gallery_revealer = preview_gallery_revealer;
+	g_object_add_weak_pointer(G_OBJECT(preview_gallery_revealer), (gpointer *)&preview_box_hover_d->preview_gallery_revealer);
+
 	g_signal_connect (prev_img_button, "clicked", G_CALLBACK (navigate_img_prev), preview_d);
 	g_signal_connect (next_img_button, "clicked", G_CALLBACK (navigate_img_next), preview_d);
-	g_signal_connect (next_10_img_button, "clicked", G_CALLBACK (navigate_10_img_next), preview_d);
+	g_signal_connect (gallery_img_button, "clicked", G_CALLBACK (toggle_preview_gallery_panel), preview_gallery_revealer);
 	g_signal_connect (add_favorite_btn, "clicked", G_CALLBACK (add_image_to_favorites), preview_d);
 	g_signal_connect (hide_img_btn, "clicked", G_CALLBACK (hide_img_btn_cb), preview_d);
 	g_signal_connect (hide_img_btn, "destroy", G_CALLBACK (on_hide_img_btn_destroy), preview_d);

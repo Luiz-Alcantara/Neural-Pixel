@@ -177,6 +177,34 @@ TODO: Create the greenish color palette and more
 	color: inherit;
 }
 
+/* Gallery Panel */
+
+.gallery_gridview {
+	background-color: @primary-color;
+}
+
+.gallery_gridview child {
+	padding: 2px;
+	background-color: transparent;
+}
+
+.gallery_gridview child:hover, .gallery_gridview child:selected, .gallery_gridview child:selected:focus {
+	background-color: transparent;
+	color: inherit;
+}
+
+.gallery_thumb_btn {
+	background-image: none;
+	background-color: @primary-color-darker;
+	border: 1px solid @clickable-border;
+	padding: 4px;
+}
+
+.gallery_thumb_btn:hover {
+	background-color: @primary-color-light;
+	border: 1px solid @primary-color-accent;
+}
+
 
 /* 'Extra Opts.' Menu Button */
 .custom_menu_btn > button {
