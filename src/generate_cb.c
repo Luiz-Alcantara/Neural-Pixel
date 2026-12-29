@@ -48,22 +48,28 @@ static gboolean has_selected_value(const char *value)
 	return value != NULL && value[0] != '\0' && strcmp(value, OPTIONAL_ITEMS) != 0;
 }
 
+static void write_log_line(FILE *stream, const char *text, gboolean flush_stream)
+{
+	size_t len = strlen(text);
+	if (text[len - 1] == '\n') {
+		fprintf(stream, "%s", text);
+	} else {
+		fprintf(stream, "%s\n", text);
+	}
+	if (flush_stream) fflush(stream);
+}
+
 static void on_sd_log(enum sd_log_level_t level, const char *text, void *user_data)
 {
 	AppStartData *app_data = user_data;
 	if (text == NULL || text[0] == '\0') return;
 	if (level == SD_LOG_ERROR) {
-		size_t len = strlen(text);
-		fputs(text, stderr);
-		if (text[len - 1] != '\n') fputc('\n', stderr);
+		write_log_line(stderr, text, FALSE);
 		return;
 	}
 	if (app_data != NULL && g_atomic_int_get(&app_data->verbose_bool) == ENABLED_OPT) {
 		if (strstr(text, "unused lora tensor") == NULL) {
-			size_t len = strlen(text);
-			fputs(text, stdout);
-			if (text[len - 1] != '\n') fputc('\n', stdout);
-			fflush(stdout);
+			write_log_line(stdout, text, TRUE);
 		}
 	}
 }
@@ -124,8 +130,20 @@ static char *get_dd_selected_strdup(GtkDropDown *dd, const char *fallback)
 	if (dd == NULL) return g_strdup(fallback);
 	GObject *sel = gtk_drop_down_get_selected_item(dd);
 
-	if (sel && GTK_IS_STRING_OBJECT(sel)) return g_strdup(gtk_string_object_get_string(GTK_STRING_OBJECT(sel)));
+	if (sel != NULL && GTK_IS_STRING_OBJECT(sel)) {
+		const char *str = gtk_string_object_get_string(GTK_STRING_OBJECT(sel));
+		if (str != NULL) return g_strdup(str);
+	}
 	return g_strdup(fallback);
+}
+
+static char *get_text_buffer_strdup(GtkTextBuffer *tb)
+{
+	if (tb == NULL) return g_strdup("");
+	GtkTextIter start;
+	GtkTextIter end;
+	gtk_text_buffer_get_bounds(tb, &start, &end);
+	return gtk_text_buffer_get_text(tb, &start, &end, FALSE);
 }
 
 static int get_dd_selected_int(GtkDropDown *dd, int fallback)
@@ -141,15 +159,6 @@ static const char *safe_list_item(const char * const *list, size_t count, int in
 	if (count > 1 && index >= 0 && (size_t)index < count - 1) return list[index];
 	if (count > 1 && fallback_index >= 0 && (size_t)fallback_index < count - 1) return list[fallback_index];
 	return OPTIONAL_ITEMS;
-}
-
-static gint64 safe_seed_offset(gint64 base_seed, guint offset)
-{
-	if (base_seed < 0) base_seed = 0;
-	if ((guint64)offset > (guint64)(G_MAXINT64 - base_seed)) {
-		return (gint64)((guint64)offset - (guint64)(G_MAXINT64 - base_seed) - 1);
-	}
-	return base_seed + (gint64)offset;
 }
 
 static gboolean is_adetailer_existing_job(const GenerationSnapshotData *data)
@@ -225,7 +234,7 @@ static void on_dgl_progress(const sd_generation_progress_t *progress, void *user
 	const char *stage = progress->stage ? progress->stage : "";
 	char label[128];
 
-	if (task->is_upscale_step || strcmp(stage, "upscale") == 0 || strstr(stage, "upscal") != NULL) {
+	if (task->is_upscale_step || strstr(stage, "upscal") != NULL) {
 		if (progress->total > 0) {
 			snprintf(label, sizeof(label), "Upscaling %d%% (%d/%d)",
 				calc_progress_pct(progress->completed, progress->total),
@@ -283,8 +292,14 @@ static void on_dgl_progress(const sd_generation_progress_t *progress, void *user
 
 		if (sp != NULL && isfinite(sp->step_seconds) && sp->step_seconds > 0.0f) {
 			if (sp->step_seconds < 1.0f) {
-				snprintf(label, sizeof(label), "%s %d%% (%d/%d) @ %.1fit/s",
-					prefix, pct, cur_img, task->n_total_images, 1.0f / sp->step_seconds);
+				double rate = 1.0 / (double)sp->step_seconds;
+				if (isfinite(rate)) {
+					snprintf(label, sizeof(label), "%s %d%% (%d/%d) @ %.1fit/s",
+						prefix, pct, cur_img, task->n_total_images, rate);
+				} else {
+					snprintf(label, sizeof(label), "%s %d%% (%d/%d)",
+						prefix, pct, cur_img, task->n_total_images);
+				}
 			} else {
 				snprintf(label, sizeof(label), "%s %d%% (%d/%d) @ %.1fs/it",
 					prefix, pct, cur_img, task->n_total_images, sp->step_seconds);
@@ -373,30 +388,46 @@ static gpointer dgl_worker_thread_fn(gpointer user_data)
 	AppStartData *app_data = task->app_data;
 	sd_dgl_ctx_t *ctx = app_data->dgl_ctx;
 
-	if (task->unload_before_run) {
-		sd_dgl_ctx_unload_models(ctx);
-	}
+	g_mutex_lock(&app_data->progress_mutex);
+	gboolean cancelled = app_data->is_shutting_down || app_data->cancel_requested;
+	g_mutex_unlock(&app_data->progress_mutex);
 
-	sd_dgl_ctx_set(ctx, "enable_mmap", task->mmap_enabled ? "true" : "false");
+	if (cancelled) {
+		task->status = SD_STATUS_CANCELLED;
+	} else {
+		if (task->unload_before_run) {
+			sd_dgl_ctx_unload_models(ctx);
+		}
 
-	sd_progress_options_t opts;
-	memset(&opts, 0, sizeof(opts));
-	opts.console_progress = false;
-	sd_dgl_ctx_set_progress_callback(ctx, on_dgl_progress, task, &opts);
+		g_mutex_lock(&app_data->progress_mutex);
+		cancelled = app_data->is_shutting_down || app_data->cancel_requested;
+		g_mutex_unlock(&app_data->progress_mutex);
 
-	sd_dgl_result_t *result = NULL;
-	task->status = sd_dgl_run(ctx, task->script_src, NULL, 0, &result);
-	if (task->status != SD_STATUS_OK && task->status != SD_STATUS_CANCELLED) {
-		const char *err = sd_dgl_error();
-		if (err != NULL && err[0] != '\0') {
-			task->error_msg = g_strdup(err);
+		if (cancelled) {
+			task->status = SD_STATUS_CANCELLED;
+		} else {
+			sd_dgl_ctx_set(ctx, "enable_mmap", task->mmap_enabled ? "true" : "false");
+
+			sd_progress_options_t opts;
+			memset(&opts, 0, sizeof(opts));
+			opts.console_progress = false;
+			sd_dgl_ctx_set_progress_callback(ctx, on_dgl_progress, task, &opts);
+
+			sd_dgl_result_t *result = NULL;
+			task->status = sd_dgl_run(ctx, task->script_src, NULL, 0, &result);
+			if (task->status != SD_STATUS_OK && task->status != SD_STATUS_CANCELLED) {
+				const char *err = sd_dgl_error();
+				if (err != NULL && err[0] != '\0') {
+					task->error_msg = g_strdup(err);
+				}
+			}
+			if (result != NULL) {
+				sd_dgl_result_free(result);
+			}
+
+			sd_dgl_ctx_set_progress_callback(ctx, NULL, NULL, NULL);
 		}
 	}
-	if (result != NULL) {
-		sd_dgl_result_free(result);
-	}
-
-	sd_dgl_ctx_set_progress_callback(ctx, NULL, NULL, NULL);
 
 	g_mutex_lock(&app_data->progress_mutex);
 	if (!app_data->is_shutting_down) {
@@ -518,7 +549,7 @@ static void replace_output_metadata(const char *result_img_path, const Generatio
 
 static char *finalize_output_images(const GenerationSnapshotData *data)
 {
-	if (data->saved_images != NULL && data->saved_images->len > 0) {
+	if (data->saved_images != NULL) {
 		const char *last_path = NULL;
 		for (guint i = 0; i < data->saved_images->len; i++) {
 			const char *path = g_ptr_array_index(data->saved_images, i);
@@ -564,7 +595,9 @@ static void finish_generation_job(GenerationSnapshotData *data)
 
 	AppStartData *app_data = data->app_data;
 	app_data->active_job = NULL;
-	const char *icon_n = gtk_button_get_icon_name(GTK_BUTTON(data->preview_image_toggle_visibility_btn));
+	const char *icon_n = data->preview_image_toggle_visibility_btn != NULL
+		? gtk_button_get_icon_name(GTK_BUTTON(data->preview_image_toggle_visibility_btn))
+		: NULL;
 	gboolean is_preview_enabled = g_strcmp0(icon_n, "view-conceal-symbolic") == 0 ? FALSE : TRUE;
 
 	if (data->start_time_us > 0) {
@@ -606,7 +639,7 @@ static void finish_generation_job(GenerationSnapshotData *data)
 			gtk_picture_set_filename(GTK_PICTURE(data->preview_image_widget), DEFAULT_IMG_PATH);
 		}
 
-		gtk_label_set_label(GTK_LABEL(data->preview_label), data->preview_label_string->str);
+		gtk_label_set_text(GTK_LABEL(data->preview_label), data->preview_label_string->str);
 		PreviewImageData *preview_d = g_object_get_data(G_OBJECT(data->preview_image_widget), "preview-data");
 		if (preview_d) {
 			update_preview_metadata(preview_d);
@@ -622,7 +655,9 @@ static void finish_generation_job(GenerationSnapshotData *data)
 		}
 	}
 
-	guint ckpt_sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(data->checkpoint_dd));
+	guint ckpt_sel = data->checkpoint_dd != NULL
+		? gtk_drop_down_get_selected(GTK_DROP_DOWN(data->checkpoint_dd))
+		: GTK_INVALID_LIST_POSITION;
 	if (ckpt_sel == 0 || ckpt_sel == GTK_INVALID_LIST_POSITION) {
 		gtk_button_set_label(GTK_BUTTON(data->gen_btn), "Select a checkpoint first.");
 		gtk_widget_set_sensitive(GTK_WIDGET(data->gen_btn), FALSE);
@@ -664,7 +699,12 @@ static void start_next_upscale(GenerationSnapshotData *data)
 
 	const char *input_path = g_ptr_array_index(data->saved_images, data->upscale_index);
 	g_clear_pointer(&data->upscale_tmp_path, g_free);
-	g_mkdir_with_parents(CACHE_PATH, 0700);
+	if (g_mkdir_with_parents(CACHE_PATH, 0700) != 0) {
+		g_printerr("[E] Failed to create cache directory '%s'.\n", CACHE_PATH);
+		data->upscale_failed = TRUE;
+		finish_generation_job(data);
+		return;
+	}
 	data->upscale_tmp_path = g_strdup_printf("%s/upscale_tmp.png", CACHE_PATH);
 
 	char *upscale_script = gen_upscale_dgl_script(data, input_path, data->upscale_tmp_path);
@@ -688,6 +728,10 @@ static void on_step_complete(GenerationSnapshotData *data)
 {
 	if (data == NULL) return;
 
+	g_mutex_lock(&data->app_data->progress_mutex);
+	gboolean cancelled = data->app_data->cancel_requested;
+	g_mutex_unlock(&data->app_data->progress_mutex);
+
 	if (!data->is_upscaling_phase) {
 		data->gen_succeeded = data->process_succeeded;
 		if (data->saved_images != NULL) {
@@ -702,6 +746,11 @@ static void on_step_complete(GenerationSnapshotData *data)
 		    has_selected_value(data->upscaler_filename) &&
 		    data->saved_images != NULL &&
 		    data->saved_images->len > 0) {
+			if (cancelled) {
+				data->upscale_failed = TRUE;
+				finish_generation_job(data);
+				return;
+			}
 			data->is_upscaling_phase = TRUE;
 			data->upscale_index = 0;
 			start_next_upscale(data);
@@ -747,6 +796,11 @@ static void on_step_complete(GenerationSnapshotData *data)
 	data->upscale_index++;
 
 	if (!data->upscale_failed && data->upscale_index < data->saved_images->len) {
+		if (cancelled) {
+			data->upscale_failed = TRUE;
+			finish_generation_job(data);
+			return;
+		}
 		start_next_upscale(data);
 		return;
 	}
@@ -799,7 +853,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 {
 	GenerationData *data = user_data;
 
-	if (data == NULL || data->app_data == NULL) {
+	if (data == NULL || data->app_data == NULL || data->app_data->job_queue == NULL) {
 		g_printerr("[E] Data used to generate the images is corrupted.\nTry restarting the app or deleting the \".cache\" folder.\n");
 		return;
 	}
@@ -808,7 +862,7 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 
 	char *ckpt_str = get_dd_selected_strdup(GTK_DROP_DOWN(data->checkpoint_dd), OPTIONAL_ITEMS);
 
-	if (strcmp(ckpt_str, OPTIONAL_ITEMS) == 0) {
+	if (ckpt_str == NULL || strcmp(ckpt_str, OPTIONAL_ITEMS) == 0) {
 		g_free(ckpt_str);
 		g_warning("[W] No base model selected; generation cannot proceed");
 		show_simple_message(data->win,
@@ -834,17 +888,8 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->taesd_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->taesd_check));
 	snapshot_data->update_cache_enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(data->update_cache_check));
 
-	GtkTextBuffer *detector_pos_tb = data->detector_pos_p;
-	GtkTextIter dpsi;
-	GtkTextIter dpei;
-	gtk_text_buffer_get_bounds (detector_pos_tb, &dpsi, &dpei);
-	snapshot_data->detector_positive_prompt = gtk_text_buffer_get_text(detector_pos_tb, &dpsi, &dpei, FALSE);
-
-	GtkTextBuffer *detector_neg_tb = data->detector_neg_p;
-	GtkTextIter dnsi;
-	GtkTextIter dnei;
-	gtk_text_buffer_get_bounds (detector_neg_tb, &dnsi, &dnei);
-	snapshot_data->detector_negative_prompt = gtk_text_buffer_get_text(detector_neg_tb, &dnsi, &dnei, FALSE);
+	snapshot_data->detector_positive_prompt = get_text_buffer_strdup(data->detector_pos_p);
+	snapshot_data->detector_negative_prompt = get_text_buffer_strdup(data->detector_neg_p);
 
 	char *pos_adapters = NULL, *neg_adapters = NULL;
 	get_adapters_strings(data->box_model_adapters_cards, &pos_adapters, &neg_adapters);
@@ -852,17 +897,8 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->positive_adapters = pos_adapters;
 	snapshot_data->negative_adapters = neg_adapters;
 
-	GtkTextBuffer *pos_tb = data->pos_p;
-	GtkTextIter psi;
-	GtkTextIter pei;
-	gtk_text_buffer_get_bounds (pos_tb, &psi, &pei);
-	snapshot_data->positive_prompt = gtk_text_buffer_get_text(pos_tb, &psi, &pei, FALSE);
-
-	GtkTextBuffer *neg_tb = data->neg_p;
-	GtkTextIter nsi;
-	GtkTextIter nei;
-	gtk_text_buffer_get_bounds (neg_tb, &nsi, &nei);
-	snapshot_data->negative_prompt = gtk_text_buffer_get_text(neg_tb, &nsi, &nei, FALSE);
+	snapshot_data->positive_prompt = get_text_buffer_strdup(data->pos_p);
+	snapshot_data->negative_prompt = get_text_buffer_strdup(data->neg_p);
 
 	snapshot_data->checkpoint_dd = data->checkpoint_dd;
 	snapshot_data->checkpoint_filename = ckpt_str;
@@ -941,14 +977,12 @@ void prepare_gen_data(GtkWidget *gen_btn, gpointer user_data)
 	snapshot_data->win = data->win;
 	snapshot_data->app_data = app_data;
 
-	g_queue_push_tail(app_data->job_queue, snapshot_data);
-
 	if (!app_data->is_generating) {
 		app_data->is_generating = TRUE;
 		gtk_widget_set_visible(data->queue_size_label, FALSE);
-		GenerationSnapshotData *next_job = g_queue_pop_head(app_data->job_queue);
-		start_generation(next_job);
+		start_generation(snapshot_data);
 	} else {
+		g_queue_push_tail(app_data->job_queue, snapshot_data);
 		guint queue_size = g_queue_get_length(app_data->job_queue);
 		char label_text[32];
 		g_snprintf(label_text, sizeof(label_text), "Queue: %u", queue_size);

@@ -11,8 +11,6 @@ void png_metadata_free(PNGMDData *meta);
 
 void png_metadata_add(PNGMDData *meta, const gchar *keyword, gchar *content);
 
-void png_metadata_add_gstring(PNGMDData *meta, const gchar *keyword, GString *content);
-
 gboolean png_metadata_save(const gchar *image_path, const PNGMDData *meta, GError **error);
 
 int get_png_dimensions(const char *filename, uint32_t *w, uint32_t *h);

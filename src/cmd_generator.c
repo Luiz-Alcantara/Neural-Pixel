@@ -58,6 +58,37 @@ typedef struct {
 	DglRefMode ref_mode;
 } DglFamilySpec;
 
+typedef struct {
+	const char *dir_path;
+	GPtrArray *entries;
+	gboolean loaded;
+} AdapterDirCache;
+
+static void adapter_dir_cache_clear(AdapterDirCache *cache)
+{
+	if (cache == NULL) return;
+	g_clear_pointer(&cache->entries, g_ptr_array_unref);
+	cache->loaded = FALSE;
+}
+
+static const GPtrArray *adapter_dir_cache_get(AdapterDirCache *cache)
+{
+	if (cache == NULL || cache->dir_path == NULL) return NULL;
+	if (!cache->loaded) {
+		cache->loaded = TRUE;
+		GDir *dir = g_dir_open(cache->dir_path, 0, NULL);
+		if (dir != NULL) {
+			cache->entries = g_ptr_array_new_with_free_func(g_free);
+			const char *entry;
+			while ((entry = g_dir_read_name(dir)) != NULL) {
+				g_ptr_array_add(cache->entries, g_strdup(entry));
+			}
+			g_dir_close(dir);
+		}
+	}
+	return cache->entries;
+}
+
 static void dgl_lora_entry_free(gpointer ptr)
 {
 	DglLoraEntry *entry = ptr;
@@ -83,13 +114,21 @@ static gboolean has_gguf_extension(const char *filename)
 	return len > 5 && g_ascii_strcasecmp(filename + len - 5, ".gguf") == 0;
 }
 
+static gboolean contains_ascii_icase(const char *haystack, const char *needle)
+{
+	if (haystack == NULL || needle == NULL) return FALSE;
+	size_t needle_len = strlen(needle);
+	if (needle_len == 0) return TRUE;
+	for (const char *p = haystack; *p != '\0'; p++) {
+		if (g_ascii_strncasecmp(p, needle, needle_len) == 0) return TRUE;
+	}
+	return FALSE;
+}
+
 static gboolean is_inpaint_checkpoint(const char *filename)
 {
 	if (filename == NULL) return FALSE;
-	char *lower = g_ascii_strdown(filename, -1);
-	gboolean match = strstr(lower, "inpaint") != NULL || strstr(lower, "fill") != NULL;
-	g_free(lower);
-	return match;
+	return contains_ascii_icase(filename, "inpaint") || contains_ascii_icase(filename, "fill");
 }
 
 static gboolean is_cfg_pp_sampler(const char *sampler)
@@ -100,12 +139,12 @@ static gboolean is_cfg_pp_sampler(const char *sampler)
 
 static int sanitize_backend_selection(int selected_index)
 {
-	if (selected_index >= 0 && (size_t)selected_index < LIST_BACKENDS_COUNT - 1) return selected_index;
+	if (LIST_BACKENDS_COUNT > 1 && selected_index >= 0 && (size_t)selected_index < LIST_BACKENDS_COUNT - 1) return selected_index;
 	g_warning("[W] Invalid backend index %d; falling back to default backend (index 0)", selected_index);
 	return 0;
 }
 
-static gint64 safe_seed_offset(gint64 base_seed, guint offset)
+gint64 safe_seed_offset(gint64 base_seed, guint offset)
 {
 	if (base_seed < 0) base_seed = 0;
 	if ((guint64)offset > (guint64)(G_MAXINT64 - base_seed)) {
@@ -220,23 +259,23 @@ static void append_var_lora_lists(GString *out, const GPtrArray *loras)
 	g_string_append(out, "]\n");
 }
 
-static char *resolve_adapter_file_path(const char *dir_path, const char *adapter_name)
+static char *resolve_adapter_file_path(AdapterDirCache *cache, const char *adapter_name)
 {
-	if (dir_path == NULL || adapter_name == NULL || adapter_name[0] == '\0') return NULL;
+	if (cache == NULL || cache->dir_path == NULL || adapter_name == NULL || adapter_name[0] == '\0') return NULL;
 
-	char *direct = g_strdup_printf("%s/%s", dir_path, adapter_name);
+	char *direct = g_strdup_printf("%s/%s", cache->dir_path, adapter_name);
 	if (g_file_test(direct, G_FILE_TEST_IS_REGULAR)) {
 		return direct;
 	}
 	g_free(direct);
 
-	GDir *dir = g_dir_open(dir_path, 0, NULL);
-	if (dir == NULL) return NULL;
+	const GPtrArray *entries = adapter_dir_cache_get(cache);
+	if (entries == NULL) return NULL;
 
 	size_t adapter_len = strlen(adapter_name);
 	char *ci_match = NULL;
-	const char *entry;
-	while ((entry = g_dir_read_name(dir)) != NULL) {
+	for (guint i = 0; i < entries->len; i++) {
+		const char *entry = g_ptr_array_index(entries, i);
 		if (g_ascii_strncasecmp(entry, adapter_name, adapter_len) != 0) continue;
 		if (entry[adapter_len] != '\0' && entry[adapter_len] != '.') continue;
 
@@ -250,33 +289,32 @@ static char *resolve_adapter_file_path(const char *dir_path, const char *adapter
 
 		if (!exact && !ci) continue;
 
-		char *full = g_strdup_printf("%s/%s", dir_path, entry);
+		char *full = g_strdup_printf("%s/%s", cache->dir_path, entry);
 		if (!g_file_test(full, G_FILE_TEST_IS_REGULAR)) {
 			g_free(full);
 			continue;
 		}
 		if (exact) {
 			g_free(ci_match);
-			g_dir_close(dir);
 			return full;
 		}
 		ci_match = full;
 	}
 
-	g_dir_close(dir);
 	return ci_match;
 }
 
-static gboolean lora_list_contains(GPtrArray *loras, const char *path)
+static gboolean lora_list_contains(const GPtrArray *loras, const char *path)
 {
+	if (loras == NULL) return FALSE;
 	for (guint i = 0; i < loras->len; i++) {
-		DglLoraEntry *e = g_ptr_array_index(loras, i);
+		const DglLoraEntry *e = g_ptr_array_index(loras, i);
 		if (g_strcmp0(e->path, path) == 0) return TRUE;
 	}
 	return FALSE;
 }
 
-static void collect_loras_from_text(GPtrArray *loras, const char *text, GtkWidget *win)
+static void collect_loras_from_text(GPtrArray *loras, const char *text, GtkWidget *win, AdapterDirCache *lora_cache)
 {
 	if (text == NULL || text[0] == '\0') return;
 
@@ -300,7 +338,7 @@ static void collect_loras_from_text(GPtrArray *loras, const char *text, GtkWidge
 		}
 
 		if (name[0] != '\0') {
-			char *resolved = resolve_adapter_file_path(LORAS_PATH, name);
+			char *resolved = resolve_adapter_file_path(lora_cache, name);
 			if (resolved != NULL) {
 				if (!lora_list_contains(loras, resolved)) {
 					DglLoraEntry *entry = g_new0(DglLoraEntry, 1);
@@ -325,7 +363,7 @@ static void collect_loras_from_text(GPtrArray *loras, const char *text, GtkWidge
 	}
 }
 
-static char *strip_lora_and_format_embeddings(const char *text, gboolean allow_embeddings)
+static char *strip_lora_and_format_embeddings(const char *text, gboolean allow_embeddings, AdapterDirCache *embed_cache)
 {
 	if (text == NULL || text[0] == '\0') return g_strdup("");
 
@@ -347,7 +385,7 @@ static char *strip_lora_and_format_embeddings(const char *text, gboolean allow_e
 					char *name = g_strndup(start, (gsize)(end - start));
 					g_strstrip(name);
 					if (name[0] != '\0') {
-						char *resolved = resolve_adapter_file_path(EMBEDDINGS_PATH, name);
+						char *resolved = resolve_adapter_file_path(embed_cache, name);
 						if (resolved != NULL) {
 							g_string_append_printf(out, "<embedding:%s>", resolved);
 							g_free(resolved);
@@ -374,30 +412,24 @@ static char *strip_lora_and_format_embeddings(const char *text, gboolean allow_e
 	return g_string_free(out, FALSE);
 }
 
-static char *build_dgl_prompt(const char *base_prompt, const char *adapters_str, gboolean allow_embeddings)
+static char *build_dgl_prompt(const char *base_prompt, const char *clean_adapters, gboolean allow_embeddings, AdapterDirCache *embed_cache)
 {
-	char *clean_base = strip_lora_and_format_embeddings(base_prompt, allow_embeddings);
-	if (adapters_str == NULL || adapters_str[0] == '\0') return clean_base;
+	char *clean_base = strip_lora_and_format_embeddings(base_prompt, allow_embeddings, embed_cache);
+	if (clean_adapters == NULL || clean_adapters[0] == '\0') return clean_base;
 
-	char *clean_adapters = strip_lora_and_format_embeddings(adapters_str, allow_embeddings);
-	if (clean_adapters[0] == '\0') {
-		g_free(clean_adapters);
-		return clean_base;
-	}
 	if (clean_base[0] == '\0') {
 		g_free(clean_base);
-		return clean_adapters;
+		return g_strdup(clean_adapters);
 	}
 
 	char *res = g_strconcat(clean_base, ", ", clean_adapters, NULL);
 	g_free(clean_base);
-	g_free(clean_adapters);
 	return res;
 }
 
 static gboolean parse_vae_tile_size(int vae_tiling_index, int *tw_out, int *th_out)
 {
-	if (vae_tiling_index <= 0 || (size_t)vae_tiling_index >= LIST_VAE_TILE_SIZES_COUNT - 1) return FALSE;
+	if (LIST_VAE_TILE_SIZES_COUNT <= 1 || vae_tiling_index <= 0 || (size_t)vae_tiling_index >= LIST_VAE_TILE_SIZES_COUNT - 1) return FALSE;
 
 	int tw = 0;
 	int th = 0;
@@ -817,6 +849,17 @@ static void append_adetailer_functions(GString *out, const DglFamilySpec *spec, 
 	g_string_append(out, "}\n\n");
 }
 
+static void append_predictor_args(GString *out, gboolean use_inpaint_concat, gboolean use_ref_latents, const char *ref_index_mode, const char *ref_rope_anchor, gboolean force_ref_timestep_zero)
+{
+	if (use_inpaint_concat) g_string_append(out, ", concat = concat_cond");
+	if (use_ref_latents) {
+		g_string_append(out, ", ref_latents = [reference_latent_0]");
+		if (ref_index_mode != NULL) g_string_append_printf(out, ", ref_index_mode = \"%s\"", ref_index_mode);
+		if (ref_rope_anchor != NULL) g_string_append_printf(out, ", ref_rope_anchor = \"%s\"", ref_rope_anchor);
+		if (force_ref_timestep_zero) g_string_append(out, ", force_ref_timestep_zero = true");
+	}
+}
+
 static char *build_model_cache_key(
 	const GenerationSnapshotData *data,
 	const DglFamilySpec *spec,
@@ -865,11 +908,13 @@ static char *build_model_cache_key(
 			data->detector_runtime_backend_index, data->detector_param_backend_index);
 	}
 
-	for (guint i = 0; i < loras->len; i++) {
-		const DglLoraEntry *e = g_ptr_array_index(loras, i);
-		char w_str[G_ASCII_DTOSTR_BUF_SIZE];
-		g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
-		g_string_append_printf(key, "|lora:%s=%s", e->path ? e->path : "", w_str);
+	if (loras != NULL) {
+		for (guint i = 0; i < loras->len; i++) {
+			const DglLoraEntry *e = g_ptr_array_index(loras, i);
+			char w_str[G_ASCII_DTOSTR_BUF_SIZE];
+			g_ascii_formatd(w_str, sizeof(w_str), "%.2f", e->weight);
+			g_string_append_printf(key, "|lora:%s=%s", e->path ? e->path : "", w_str);
+		}
 	}
 
 	return g_string_free(key, FALSE);
@@ -888,13 +933,16 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	}
 
 	gboolean has_adetailer = is_adetailer_existing || is_adetailer_generated;
+	AdapterDirCache lora_cache = { .dir_path = LORAS_PATH };
+	AdapterDirCache embed_cache = { .dir_path = EMBEDDINGS_PATH };
 
 	GPtrArray *loras = g_ptr_array_new_with_free_func(dgl_lora_entry_free);
-	collect_loras_from_text(loras, data->positive_adapters, data->win);
-	collect_loras_from_text(loras, data->positive_prompt, data->win);
+	collect_loras_from_text(loras, data->positive_adapters, data->win, &lora_cache);
+	collect_loras_from_text(loras, data->positive_prompt, data->win, &lora_cache);
 	if (has_adetailer) {
-		collect_loras_from_text(loras, data->detector_positive_prompt, data->win);
+		collect_loras_from_text(loras, data->detector_positive_prompt, data->win, &lora_cache);
 	}
+	adapter_dir_cache_clear(&lora_cache);
 
 	if (spec.require_lora && loras->len == 0) {
 		g_warning("[W] %s requires a LoRA, but none is selected.", spec.family_name);
@@ -916,18 +964,18 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 
 	int width = 512;
 	int height = 512;
-	if (data->width_index >= 0 && (size_t)data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
+	if (LIST_RESOLUTIONS_STR_COUNT > 1 && data->width_index >= 0 && (size_t)data->width_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
 		width = (int)g_ascii_strtoll(LIST_RESOLUTIONS_STR[data->width_index], NULL, 10);
 	}
-	if (data->height_index >= 0 && (size_t)data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
+	if (LIST_RESOLUTIONS_STR_COUNT > 1 && data->height_index >= 0 && (size_t)data->height_index < LIST_RESOLUTIONS_STR_COUNT - 1) {
 		height = (int)g_ascii_strtoll(LIST_RESOLUTIONS_STR[data->height_index], NULL, 10);
 	}
 
 	int steps = data->step_count_value > 0 ? data->step_count_value : DEFAULT_N_STEPS;
-	const char *sampler = (data->sampler_index >= 0 && (size_t)data->sampler_index < LIST_SAMPLES_COUNT - 1)
+	const char *sampler = (LIST_SAMPLES_COUNT > 1 && data->sampler_index >= 0 && (size_t)data->sampler_index < LIST_SAMPLES_COUNT - 1)
 		? LIST_SAMPLES[data->sampler_index]
 		: LIST_SAMPLES[DEFAULT_SAMPLER];
-	const char *scheduler = (data->scheduler_index >= 0 && (size_t)data->scheduler_index < LIST_SCHEDULES_COUNT - 1)
+	const char *scheduler = (LIST_SCHEDULES_COUNT > 1 && data->scheduler_index >= 0 && (size_t)data->scheduler_index < LIST_SCHEDULES_COUNT - 1)
 		? LIST_SCHEDULES[data->scheduler_index]
 		: LIST_SCHEDULES[DEFAULT_SCHEDULER];
 
@@ -943,6 +991,7 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 	gboolean has_tiling = parse_vae_tile_size(data->vae_tiling_index, &tile_w, &tile_h);
 
 	gboolean has_hires = !is_adetailer_existing &&
+		LIST_HIRES_UPSCALERS_COUNT > 1 &&
 		data->hires_upscaler_index > 0 &&
 		(size_t)data->hires_upscaler_index < LIST_HIRES_UPSCALERS_COUNT - 1;
 	int hires_width = width;
@@ -959,24 +1008,29 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 
 	gboolean use_inpaint_concat = is_inpaint && is_inpaint_checkpoint(data->checkpoint_filename);
 
-	char *dgl_pos_prompt = build_dgl_prompt(data->positive_prompt, data->positive_adapters, spec.allow_embeddings);
-	char *dgl_neg_prompt = build_dgl_prompt(data->negative_prompt, data->negative_adapters, spec.allow_embeddings);
+	char *clean_pos_adapters = strip_lora_and_format_embeddings(data->positive_adapters, spec.allow_embeddings, &embed_cache);
+	char *clean_neg_adapters = strip_lora_and_format_embeddings(data->negative_adapters, spec.allow_embeddings, &embed_cache);
+	char *dgl_pos_prompt = build_dgl_prompt(data->positive_prompt, clean_pos_adapters, spec.allow_embeddings, &embed_cache);
+	char *dgl_neg_prompt = build_dgl_prompt(data->negative_prompt, clean_neg_adapters, spec.allow_embeddings, &embed_cache);
 
 	char *dgl_detail_pos = NULL;
 	char *dgl_detail_neg = NULL;
 	if (has_adetailer) {
 		if (!is_string_blank(data->detector_positive_prompt)) {
-			dgl_detail_pos = build_dgl_prompt(data->detector_positive_prompt, data->positive_adapters, spec.allow_embeddings);
+			dgl_detail_pos = build_dgl_prompt(data->detector_positive_prompt, clean_pos_adapters, spec.allow_embeddings, &embed_cache);
 		} else {
 			dgl_detail_pos = g_strdup(dgl_pos_prompt);
 		}
 
 		if (!is_string_blank(data->detector_negative_prompt)) {
-			dgl_detail_neg = build_dgl_prompt(data->detector_negative_prompt, data->negative_adapters, spec.allow_embeddings);
+			dgl_detail_neg = build_dgl_prompt(data->detector_negative_prompt, clean_neg_adapters, spec.allow_embeddings, &embed_cache);
 		} else {
 			dgl_detail_neg = g_strdup(dgl_neg_prompt);
 		}
 	}
+	g_free(clean_pos_adapters);
+	g_free(clean_neg_adapters);
+	adapter_dir_cache_clear(&embed_cache);
 
 	if (spec.ref_mode == REF_MOSS_INLINE && strstr(dgl_pos_prompt, "<image:") == NULL) {
 		char *with_img = dgl_pos_prompt[0] != '\0'
@@ -1452,24 +1506,12 @@ static char *build_gen_dgl_source(GenerationSnapshotData *data, char **cache_key
 		}
 
 		g_string_append_printf(script, "    pos_pred = predictor(model, %s", pos_cond_var);
-		if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
-		if (use_ref_latents) {
-			g_string_append(script, ", ref_latents = [reference_latent_0]");
-			if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
-			if (ref_rope_anchor != NULL) g_string_append_printf(script, ", ref_rope_anchor = \"%s\"", ref_rope_anchor);
-			if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
-		}
+		append_predictor_args(script, use_inpaint_concat, use_ref_latents, ref_index_mode, ref_rope_anchor, force_ref_timestep_zero);
 		g_string_append(script, ")\n");
 
 		if (use_cfg) {
 			g_string_append_printf(script, "    neg_pred = predictor(model, %s", neg_cond_var);
-			if (use_inpaint_concat) g_string_append(script, ", concat = concat_cond");
-			if (use_ref_latents) {
-				g_string_append(script, ", ref_latents = [reference_latent_0]");
-				if (ref_index_mode != NULL) g_string_append_printf(script, ", ref_index_mode = \"%s\"", ref_index_mode);
-				if (ref_rope_anchor != NULL) g_string_append_printf(script, ", ref_rope_anchor = \"%s\"", ref_rope_anchor);
-				if (force_ref_timestep_zero) g_string_append(script, ", force_ref_timestep_zero = true");
-			}
+			append_predictor_args(script, use_inpaint_concat, use_ref_latents, ref_index_mode, ref_rope_anchor, force_ref_timestep_zero);
 			if (spec.moss_skip_layer) g_string_append(script, ", skip_layers = [22]");
 			g_string_append(script, ")\n");
 			g_string_append(script, "    sampling_predict = cfg(pos_pred, neg_pred, scale = cfg_scale)\n");

@@ -6,7 +6,6 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
 #include "constants.h"
@@ -17,7 +16,6 @@
 #include "toast_notification.h"
 #include "widgets_cb.h"
 
-#define MAX_METADATA_PROMPT_LENGTH 2048
 #define MAX_PROPERTY_LENGTH 512
 
 typedef enum {
@@ -63,19 +61,21 @@ PNGMDData *png_metadata_new(void)
 void png_metadata_free(PNGMDData *meta)
 {
 	if (meta != NULL) {
-		g_ptr_array_free(meta->md_entries, TRUE);
+		if (meta->md_entries != NULL) g_ptr_array_free(meta->md_entries, TRUE);
 		g_free(meta);
 	}
 }
 
-static void png_metadata_add_len(PNGMDData *meta, const gchar *keyword, gchar *content, gsize content_len)
+static void png_metadata_add_len(PNGMDData *meta, const gchar *keyword, const gchar *content, gsize content_len)
 {
 	g_return_if_fail(meta != NULL);
+	g_return_if_fail(meta->md_entries != NULL);
 	g_return_if_fail(keyword != NULL);
 	g_return_if_fail(content != NULL);
 
 	gsize key_len = strlen(keyword);
 	g_return_if_fail(key_len >= 1 && key_len <= 79);
+	if (content_len > (gsize)G_MAXSSIZE) content_len = (gsize)G_MAXSSIZE;
 
 	for (guint i = 0; i < meta->md_entries->len; i++) {
 		PNGTextEntry *existing = g_ptr_array_index(meta->md_entries, i);
@@ -96,14 +96,7 @@ void png_metadata_add(PNGMDData *meta, const gchar *keyword, gchar *content)
 {
 	g_return_if_fail(content != NULL);
 	png_metadata_add_len(meta, keyword, content, strlen(content));
-	if (content) g_free(content);
-}
-
-void png_metadata_add_gstring(PNGMDData *meta, const gchar *keyword, GString *content)
-{
-	g_return_if_fail(content != NULL);
-	png_metadata_add_len(meta, keyword, content->str, content->len);
-	if (content) g_string_free(content, TRUE);
+	g_free(content);
 }
 
 static gboolean is_preserved_chunk(const gchar *chunk_type)
@@ -130,102 +123,129 @@ static void append_be32(GByteArray *buf, guint32 val)
 	g_byte_array_append(buf, (const guint8 *)&be, sizeof(be));
 }
 
+static const guint32 PNG_MAX_CHUNK_LEN = 0x7FFFFFFFu;
+
+static gboolean calc_text_chunk_size(const PNGTextEntry *entry, gsize *chunk_size_out)
+{
+	if (entry == NULL || entry->keyword == NULL || entry->content == NULL) return FALSE;
+	gsize key_len = strlen(entry->keyword);
+	if (key_len < 1 || key_len > 79) return FALSE;
+
+	gsize header_len = g_str_is_ascii(entry->content->str) ? 1 : 5;
+	if (entry->content->len > (gsize)PNG_MAX_CHUNK_LEN - key_len - header_len) return FALSE;
+
+	*chunk_size_out = 12 + key_len + header_len + entry->content->len;
+	return TRUE;
+}
+
 static void append_text_chunk(GByteArray *buf, const gchar *keyword, const GString *text)
 {
 	gsize key_len = strlen(keyword);
 	gboolean use_itxt = !g_str_is_ascii(text->str);
 	const gchar *chunk_type = use_itxt ? "iTXt" : "tEXt";
-
-	GByteArray *payload = g_byte_array_sized_new((guint)(key_len + text->len + 5));
-	g_byte_array_append(payload, (const guint8 *)keyword, (guint)key_len);
-
-	if (use_itxt) {
-		const guint8 itxt_header[5] = { 0, 0, 0, 0, 0 };
-		g_byte_array_append(payload, itxt_header, sizeof(itxt_header));
-	} else {
-		const guint8 nul = 0;
-		g_byte_array_append(payload, &nul, 1);
-	}
-
-	g_byte_array_append(payload, (const guint8 *)text->str, (guint)text->len);
+	const guint8 header[5] = { 0, 0, 0, 0, 0 };
+	guint header_len = use_itxt ? 5 : 1;
+	guint32 payload_len = (guint32)(key_len + header_len + text->len);
 
 	uLong crc = crc32(0L, Z_NULL, 0);
 	crc = crc32(crc, (const Bytef *)chunk_type, 4);
-	crc = crc32(crc, (const Bytef *)payload->data, (uInt)payload->len);
+	crc = crc32(crc, (const Bytef *)keyword, (uInt)key_len);
+	crc = crc32(crc, (const Bytef *)header, (uInt)header_len);
+	if (text->len > 0) {
+		crc = crc32(crc, (const Bytef *)text->str, (uInt)text->len);
+	}
 
-	append_be32(buf, (guint32)payload->len);
+	append_be32(buf, payload_len);
 	g_byte_array_append(buf, (const guint8 *)chunk_type, 4);
-	g_byte_array_append(buf, payload->data, payload->len);
+	g_byte_array_append(buf, (const guint8 *)keyword, (guint)key_len);
+	g_byte_array_append(buf, header, header_len);
+	if (text->len > 0) {
+		g_byte_array_append(buf, (const guint8 *)text->str, (guint)text->len);
+	}
 	append_be32(buf, (guint32)crc);
+}
 
-	g_byte_array_free(payload, TRUE);
+static void append_preserved_chunks_range(GByteArray *out, const gchar *raw_data, gsize start_offset, gsize end_offset)
+{
+	gsize offset = start_offset;
+	while (offset < end_offset) {
+		guint32 chunk_len_be;
+		memcpy(&chunk_len_be, raw_data + offset, sizeof(chunk_len_be));
+		guint32 chunk_len = GUINT32_FROM_BE(chunk_len_be);
+		gsize total_chunk_size = (gsize)chunk_len + 12;
+		const gchar *chunk_type = raw_data + offset + 4;
+
+		if (is_preserved_chunk(chunk_type)) {
+			g_byte_array_append(out, (const guint8 *)(raw_data + offset), (guint)total_chunk_size);
+		}
+		offset += total_chunk_size;
+	}
 }
 
 gboolean png_metadata_save(const gchar *image_path, const PNGMDData *meta, GError **error)
 {
 	const guint8 png_signature[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
 
+	if (image_path == NULL || image_path[0] == '\0') {
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Invalid PNG file path");
+		return FALSE;
+	}
+
 	gchar *raw_data = NULL;
 	gsize raw_len = 0;
-	GByteArray *pre_idat = NULL;
-	GByteArray *post_idat = NULL;
-	GByteArray *out = NULL;
-	gboolean ok = FALSE;
-
 	if (!g_file_get_contents(image_path, &raw_data, &raw_len, error)) return FALSE;
 
 	if (raw_len < sizeof(png_signature) || memcmp(raw_data, png_signature, sizeof(png_signature)) != 0) {
 		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "File is not a valid PNG: %s", image_path);
 		g_free(raw_data);
-		return ok;
+		return FALSE;
 	}
 
-	pre_idat = g_byte_array_new();
-	post_idat = g_byte_array_sized_new((guint)raw_len);
-
 	gsize offset = sizeof(png_signature);
+	gsize split_offset = 0;
+	gsize end_offset = 0;
+	gsize out_size = sizeof(png_signature);
 	gboolean saw_ihdr = FALSE;
 	gboolean saw_iend = FALSE;
-	gboolean in_post_idat = FALSE;
+	gboolean saw_split = FALSE;
 
 	while (offset < raw_len) {
 		if (raw_len - offset < 12) {
 			g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Truncated PNG chunk in %s", image_path);
-			if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
-			if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
 			g_free(raw_data);
-			return ok;
+			return FALSE;
 		}
 
 		guint32 chunk_len_be;
 		memcpy(&chunk_len_be, raw_data + offset, sizeof(chunk_len_be));
 		guint32 chunk_len = GUINT32_FROM_BE(chunk_len_be);
 
-		if ((gsize)chunk_len > raw_len - offset - 12) {
-			g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
-			"Corrupt PNG chunk length in %s", image_path);
-			if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
-			if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+		if (chunk_len > PNG_MAX_CHUNK_LEN || (gsize)chunk_len > raw_len - offset - 12) {
+			g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Corrupt PNG chunk length in %s", image_path);
 			g_free(raw_data);
-			return ok;
+			return FALSE;
 		}
 
 		gsize total_chunk_size = (gsize)chunk_len + 12;
 		const gchar *chunk_type = raw_data + offset + 4;
-		const guint8 *chunk_bytes = (const guint8 *)(raw_data + offset);
 
 		if (is_preserved_chunk(chunk_type)) {
-			if (!in_post_idat && (memcmp(chunk_type, "IDAT", 4) == 0 || memcmp(chunk_type, "IEND", 4) == 0)) {
-				in_post_idat = TRUE;
+			if (!saw_split && (memcmp(chunk_type, "IDAT", 4) == 0 || memcmp(chunk_type, "IEND", 4) == 0)) {
+				saw_split = TRUE;
+				split_offset = offset;
 			}
 
-			GByteArray *target = in_post_idat ? post_idat : pre_idat;
-			g_byte_array_append(target, chunk_bytes, (guint)total_chunk_size);
+			if (!g_size_checked_add(&out_size, out_size, total_chunk_size) || out_size > (gsize)G_MAXINT32) {
+				g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "PNG file too large: %s", image_path);
+				g_free(raw_data);
+				return FALSE;
+			}
 
 			if (memcmp(chunk_type, "IHDR", 4) == 0) {
 				saw_ihdr = TRUE;
 			} else if (memcmp(chunk_type, "IEND", 4) == 0) {
 				saw_iend = TRUE;
+				end_offset = offset + total_chunk_size;
 				break;
 			}
 		}
@@ -233,32 +253,41 @@ gboolean png_metadata_save(const gchar *image_path, const PNGMDData *meta, GErro
 	}
 
 	if (!saw_ihdr || !saw_iend) {
-		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
-		"Incomplete PNG (missing IHDR or IEND): %s", image_path);
-		if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
-		if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Incomplete PNG (missing IHDR or IEND): %s", image_path);
 		g_free(raw_data);
-		return ok;
+		return FALSE;
 	}
 
-	out = g_byte_array_sized_new((guint)(raw_len + 1024));
-	g_byte_array_append(out, png_signature, sizeof(png_signature));
-	g_byte_array_append(out, pre_idat->data, pre_idat->len);
+	if (meta != NULL && meta->md_entries != NULL) {
+		for (guint i = 0; i < meta->md_entries->len; i++) {
+			const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
+			gsize chunk_size = 0;
+			if (!calc_text_chunk_size(entry, &chunk_size) ||
+			    !g_size_checked_add(&out_size, out_size, chunk_size) ||
+			    out_size > (gsize)G_MAXINT32) {
+				g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "PNG metadata exceeds size limit for %s", image_path);
+				g_free(raw_data);
+				return FALSE;
+			}
+		}
+	}
 
-	if (meta != NULL) {
+	GByteArray *out = g_byte_array_sized_new((guint)out_size);
+	g_byte_array_append(out, png_signature, sizeof(png_signature));
+	append_preserved_chunks_range(out, raw_data, sizeof(png_signature), split_offset);
+
+	if (meta != NULL && meta->md_entries != NULL) {
 		for (guint i = 0; i < meta->md_entries->len; i++) {
 			const PNGTextEntry *entry = g_ptr_array_index(meta->md_entries, i);
 			append_text_chunk(out, entry->keyword, entry->content);
 		}
 	}
 
-	g_byte_array_append(out, post_idat->data, post_idat->len);
+	append_preserved_chunks_range(out, raw_data, split_offset, end_offset);
 
-	ok = g_file_set_contents(image_path, (const gchar *)out->data, (gssize)out->len, error);
-	
-	if (out != NULL) g_byte_array_free(out, TRUE);
-	if (post_idat != NULL) g_byte_array_free(post_idat, TRUE);
-	if (pre_idat != NULL) g_byte_array_free(pre_idat, TRUE);
+	gboolean ok = g_file_set_contents(image_path, (const gchar *)out->data, (gssize)out->len, error);
+
+	g_byte_array_free(out, TRUE);
 	g_free(raw_data);
 	return ok;
 }
@@ -419,98 +448,84 @@ static gboolean extract_quoted_value(const char *haystack, const char *key, char
 	return out[0] != '\0';
 }
 
-static gboolean parse_int_value(const char *str, int *out_val)
+static gboolean has_only_trailing_space(const char *s)
+{
+	while (*s != '\0' && g_ascii_isspace(*s)) s++;
+	return *s == '\0';
+}
+
+static gboolean parse_int64_impl(const char *str, gint64 *out_val, gboolean exact)
 {
 	if (!str || !out_val) return FALSE;
 
 	char *endptr = NULL;
 	errno = 0;
 	gint64 val = g_ascii_strtoll(str, &endptr, 10);
-	if (endptr == str || errno == ERANGE || val < INT_MIN || val > INT_MAX) return FALSE;
+	if (endptr == str || errno == ERANGE) return FALSE;
+	if (exact && !has_only_trailing_space(endptr)) return FALSE;
 
+	*out_val = val;
+	return TRUE;
+}
+
+static gboolean parse_int_impl(const char *str, int *out_val, gboolean exact)
+{
+	if (!out_val) return FALSE;
+	gint64 val = 0;
+	if (!parse_int64_impl(str, &val, exact) || val < INT_MIN || val > INT_MAX) return FALSE;
 	*out_val = (int)val;
 	return TRUE;
+}
+
+static gboolean parse_double_impl(const char *str, double *out_val, gboolean exact)
+{
+	if (!str || !out_val) return FALSE;
+
+	char *endptr = NULL;
+	errno = 0;
+	double val = g_ascii_strtod(str, &endptr);
+	if (endptr == str || errno == ERANGE || !isfinite(val)) return FALSE;
+	if (exact && !has_only_trailing_space(endptr)) return FALSE;
+
+	*out_val = val;
+	return TRUE;
+}
+
+static gboolean parse_int_value(const char *str, int *out_val)
+{
+	return parse_int_impl(str, out_val, FALSE);
 }
 
 static gboolean parse_int64_value(const char *str, gint64 *out_val)
 {
-	if (!str || !out_val) return FALSE;
-
-	char *endptr = NULL;
-	errno = 0;
-	gint64 val = g_ascii_strtoll(str, &endptr, 10);
-	if (endptr == str || errno == ERANGE) return FALSE;
-
-	*out_val = val;
-	return TRUE;
+	return parse_int64_impl(str, out_val, FALSE);
 }
 
 static gboolean parse_double_value(const char *str, double *out_val)
 {
-	if (!str || !out_val) return FALSE;
-
-	char *endptr = NULL;
-	errno = 0;
-	double val = g_ascii_strtod(str, &endptr);
-	if (endptr == str || errno == ERANGE || !isfinite(val)) return FALSE;
-
-	*out_val = val;
-	return TRUE;
+	return parse_double_impl(str, out_val, FALSE);
 }
 
 static gboolean parse_int_exact(const char *str, int *out_val)
 {
-	if (!str || !out_val) return FALSE;
-
-	char *endptr = NULL;
-	errno = 0;
-	gint64 val = g_ascii_strtoll(str, &endptr, 10);
-	if (endptr == str || errno == ERANGE || val < INT_MIN || val > INT_MAX) return FALSE;
-
-	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
-	if (*endptr != '\0') return FALSE;
-
-	*out_val = (int)val;
-	return TRUE;
+	return parse_int_impl(str, out_val, TRUE);
 }
 
 static gboolean parse_int64_exact(const char *str, gint64 *out_val)
 {
-	if (!str || !out_val) return FALSE;
-
-	char *endptr = NULL;
-	errno = 0;
-	gint64 val = g_ascii_strtoll(str, &endptr, 10);
-	if (endptr == str || errno == ERANGE) return FALSE;
-
-	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
-	if (*endptr != '\0') return FALSE;
-
-	*out_val = val;
-	return TRUE;
+	return parse_int64_impl(str, out_val, TRUE);
 }
 
 static gboolean parse_double_exact(const char *str, double *out_val)
 {
-	if (!str || !out_val) return FALSE;
-
-	char *endptr = NULL;
-	errno = 0;
-	double val = g_ascii_strtod(str, &endptr);
-	if (endptr == str || errno == ERANGE || !isfinite(val)) return FALSE;
-
-	while (*endptr != '\0' && g_ascii_isspace(*endptr)) endptr++;
-	if (*endptr != '\0') return FALSE;
-
-	*out_val = val;
-	return TRUE;
+	return parse_double_impl(str, out_val, TRUE);
 }
 
 static void record_metadata_field(GString *dst, PNGMDData *fields, const char *label, const char *value)
 {
 	if (!label || !value || value[0] == '\0') return;
 	if (fields != NULL) {
-		png_metadata_add(fields, label, g_strdup(value));
+		png_metadata_add_len(fields, label, value, strlen(value));
 	} else if (dst != NULL) {
 		g_string_append_printf(dst, "%s: %s\n", label, value);
 	}
@@ -634,6 +649,11 @@ static GString *png_metadata_to_legacy_string(const PNGMDData *meta)
 
 static PNGMDData *read_png_text_chunks(const char *path, const char **err_msg)
 {
+	if (!path || path[0] == '\0') {
+		if (err_msg) *err_msg = "Invalid file path";
+		return NULL;
+	}
+
 	FILE *fp = g_fopen(path, "rb");
 	if (!fp) {
 		fprintf(stderr, "File opening failed.\n");
@@ -1553,7 +1573,8 @@ void update_preview_metadata(PreviewImageData *data)
 		gtk_widget_set_margin_bottom(tv, MEDIUM_SPACING);
 
 		GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
-		gtk_text_buffer_set_text(tb, entry->content->str, (gint)entry->content->len);
+		gint text_len = entry->content->len <= (gsize)G_MAXINT ? (gint)entry->content->len : G_MAXINT;
+		gtk_text_buffer_set_text(tb, entry->content->str, text_len);
 
 		if (g_strcmp0(entry->keyword, "Negative Prompt") == 0 || g_strcmp0(entry->keyword, "Positive Prompt") == 0) {
 			GtkWidget *tv_scr = gtk_scrolled_window_new();
@@ -1587,7 +1608,7 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 	PNGMDData *md = read_png_text_chunks(path, &err_msg);
 	if (!md) {
 		if (data->win) {
-			show_simple_message(data->win, "Error loading PNG info", (char *)(err_msg ? err_msg : "Failed to read PNG metadata"), 1);
+			show_simple_message(data->win, "Error loading PNG info", err_msg ? err_msg : "Failed to read PNG metadata", 1);
 		}
 		return;
 	}
@@ -1631,29 +1652,44 @@ static void set_png_metadata(const gchar *path, MetadataTask copy_info, LoadPNGD
 	g_string_free(l2, TRUE);
 }
 
+static gboolean set_img2img_texture_from_path(const char *path, GString *img2img_file_path,
+	GtkWidget *image_wgt, GtkWidget *visibility_toggle_btn, GtkWidget *inpaint_check,
+	GtkWidget *overlay_img2img, GtkWidget *main_overlay, GError **error)
+{
+	GdkTexture *texture = gdk_texture_new_from_filename(path, error);
+	if (texture == NULL) return FALSE;
+
+	if (inpaint_check) {
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(inpaint_check), FALSE);
+	}
+	if (overlay_img2img) {
+		clear_img2img_overlay(GTK_OVERLAY(overlay_img2img));
+	}
+	if (img2img_file_path) {
+		g_string_assign(img2img_file_path, path);
+	}
+	if (image_wgt) {
+		gtk_picture_set_paintable(GTK_PICTURE(image_wgt), GDK_PAINTABLE(texture));
+	}
+	g_object_unref(texture);
+	if (visibility_toggle_btn) {
+		gtk_widget_add_css_class(visibility_toggle_btn, "custom_btn_img2img");
+	}
+	if (main_overlay) {
+		show_toast_notification(GTK_OVERLAY(main_overlay), "Input image set.", FALSE, FALSE);
+	}
+	return TRUE;
+}
+
 static void apply_img2img_file(LoadImg2ImgData *data, const char *path)
 {
 	if (!data || !path) return;
 
 	if (check_file_exists(path, 0) == 1) {
 		GError *tex_err = NULL;
-		GdkTexture *texture = gdk_texture_new_from_filename(path, &tex_err);
-		if (texture != NULL) {
-			if (data->img2img_file_path) g_string_assign(data->img2img_file_path, path);
-			if (data->image_wgt) gtk_picture_set_paintable(GTK_PICTURE(data->image_wgt), GDK_PAINTABLE(texture));
-			g_object_unref(texture);
-			if (data->img2img_visibility_toggle_btn) {
-				gtk_widget_add_css_class(data->img2img_visibility_toggle_btn, "custom_btn_img2img");
-			}
-			if (data->inpaint_check) {
-				gtk_check_button_set_active(GTK_CHECK_BUTTON(data->inpaint_check), FALSE);
-			}
-			if (data->overlay_img2img) {
-				clear_img2img_overlay(GTK_OVERLAY(data->overlay_img2img));
-			}
-			if (data->main_overlay) {
-				show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.", FALSE, FALSE);
-			}
+		if (set_img2img_texture_from_path(path, data->img2img_file_path, data->image_wgt,
+		    data->img2img_visibility_toggle_btn, data->inpaint_check,
+		    data->overlay_img2img, data->main_overlay, &tex_err)) {
 			return;
 		}
 		g_printerr("Error loading image '%s': %s\n", path, tex_err ? tex_err->message : "Unknown error");
@@ -2008,28 +2044,9 @@ void set_current_preview_to_img2img(GtkWidget *btn, gpointer user_data)
 
 		if (path != NULL && check_file_exists(path, 0) == 1) {
 			GError *tex_err = NULL;
-			GdkTexture *texture = gdk_texture_new_from_filename(path, &tex_err);
-			if (texture != NULL) {
-				if (data->inpaint_check) {
-					gtk_check_button_set_active(GTK_CHECK_BUTTON(data->inpaint_check), FALSE);
-				}
-				if (data->overlay_img2img) {
-					clear_img2img_overlay(GTK_OVERLAY(data->overlay_img2img));
-				}
-				if (data->img2img_file_path) {
-					g_string_assign(data->img2img_file_path, path);
-				}
-				if (data->image_wgt) {
-					gtk_picture_set_paintable(GTK_PICTURE(data->image_wgt), GDK_PAINTABLE(texture));
-				}
-				g_object_unref(texture);
-				if (data->img2img_visibility_toggle_btn) {
-					gtk_widget_add_css_class(data->img2img_visibility_toggle_btn, "custom_btn_img2img");
-				}
-				if (data->main_overlay) {
-					show_toast_notification(GTK_OVERLAY(data->main_overlay), "Input image set.", FALSE, FALSE);
-				}
-			} else {
+			if (!set_img2img_texture_from_path(path, data->img2img_file_path, data->image_wgt,
+			    data->img2img_visibility_toggle_btn, data->inpaint_check,
+			    data->overlay_img2img, data->main_overlay, &tex_err)) {
 				g_printerr("Error loading current preview image into img2img: %s\n", tex_err ? tex_err->message : "Unknown error");
 				g_clear_error(&tex_err);
 			}
